@@ -2752,18 +2752,6 @@ async function runBackgroundTasks(retryCount = 0) {
     }
   }
 }
-function startKeepAlive() {
-  const PING_INTERVAL_MS = 4 * 60 * 1e3;
-  const selfUrl = process.env.SELF_URL || "https://server.dm-advancetech.com/health";
-  setInterval(async () => {
-    try {
-      const response = await fetch(selfUrl);
-      console.log(`\u{1F3D3} Keep-alive ping \u2192 ${selfUrl} [${response.status}]`);
-    } catch (err) {
-      console.warn(`\u26A0\uFE0F Keep-alive ping failed: ${err.message}`);
-    }
-  }, PING_INTERVAL_MS);
-}
 function gracefulShutdown(signal) {
   console.log(`
 \u{1F4F4} ${signal} received. Shutting down gracefully...`);
@@ -2789,6 +2777,5 @@ var PORT = process.env.PORT || 5e3;
 httpServer.listen(PORT, "0.0.0.0", () => {
   console.log(`\u{1F680} Server listening on port ${PORT}`);
   runBackgroundTasks();
-  startKeepAlive();
 });
 //# sourceMappingURL=server.js.map
