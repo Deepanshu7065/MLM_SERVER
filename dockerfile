@@ -29,6 +29,8 @@ RUN npm install
 
 COPY . .
 
+RUN npm run build
+
 RUN mkdir -p upload logs
 
 ENV NODE_ENV=production

@@ -2,7 +2,7 @@ module.exports = {
   apps: [
     {
       name: "mlm-backend",
-      script: "./src/server.js",
+      script: "./dist/server.js",
       instances: 1,
       exec_mode: "fork",
       env: {
