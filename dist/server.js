@@ -54,7 +54,7 @@ var User = sequelize_default.define("users", {
     unique: true
   },
   role: {
-    type: DataTypes.ENUM("user", "admin"),
+    type: DataTypes.ENUM("user", "admin", "employee"),
     defaultValue: "user"
   },
   phone: {
@@ -314,6 +314,66 @@ var Commission = sequelize_default.define("commissions", {
 });
 var Commission_modal_default = Commission;
 
+// src/Modal/Booking.modal.js
+import { DataTypes as DataTypes9 } from "sequelize";
+var BOOKING_STATUSES = [
+  "needs_schedule",
+  // paid, no visit time yet
+  "requested",
+  "confirmed",
+  "on_the_way",
+  "in_progress",
+  "completed",
+  "cancelled"
+];
+var status = {
+  type: DataTypes9.STRING(20),
+  allowNull: false,
+  validate: { isIn: [BOOKING_STATUSES] }
+};
+var Booking = sequelize_default.define("bookings", {
+  orderId: { type: DataTypes9.INTEGER, primaryKey: true, autoIncrement: false },
+  status: { ...status, defaultValue: "needs_schedule" },
+  visit_date: DataTypes9.DATEONLY,
+  visit_slot: DataTypes9.STRING(11),
+  address: DataTypes9.STRING(400),
+  phone: DataTypes9.STRING(20),
+  notes: DataTypes9.STRING(300),
+  employeeUserId: { type: DataTypes9.STRING, field: "employeeUserId" }
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: "updated_at",
+  tableName: "bookings",
+  indexes: [{ fields: ["employeeUserId"] }]
+});
+var BookingEvent = sequelize_default.define("booking_events", {
+  id: { type: DataTypes9.INTEGER, primaryKey: true, autoIncrement: true },
+  orderId: { type: DataTypes9.INTEGER, allowNull: false },
+  status,
+  byUserId: { type: DataTypes9.STRING, allowNull: false, field: "byUserId" }
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: false,
+  tableName: "booking_events",
+  indexes: [{ fields: ["orderId"] }]
+});
+var BookingPhoto = sequelize_default.define("booking_photos", {
+  id: { type: DataTypes9.INTEGER, primaryKey: true, autoIncrement: true },
+  orderId: { type: DataTypes9.INTEGER, allowNull: false },
+  kind: { type: DataTypes9.STRING(10), allowNull: false, validate: { isIn: [["before", "after"]] } },
+  url: { type: DataTypes9.STRING(500), allowNull: false },
+  public_id: { type: DataTypes9.STRING, allowNull: false },
+  byUserId: { type: DataTypes9.STRING, allowNull: false, field: "byUserId" }
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: false,
+  tableName: "booking_photos",
+  indexes: [{ fields: ["orderId"] }]
+});
+
 // src/Modal/index.js
 User_modal_default.hasMany(order_default, { foreignKey: "userId", sourceKey: "userId" });
 order_default.belongsTo(User_modal_default, { foreignKey: "userId", targetKey: "userId", as: "user" });
@@ -388,6 +448,10 @@ Commission_modal_default.belongsTo(order_default, {
   constraints: false
   // ✅ Yahi fix hai
 });
+order_default.hasOne(Booking, { foreignKey: "orderId", as: "booking", constraints: false });
+Booking.belongsTo(User_modal_default, { foreignKey: "employeeUserId", targetKey: "userId", as: "employee", constraints: false });
+Booking.hasMany(BookingEvent, { foreignKey: "orderId", as: "events", constraints: false });
+Booking.hasMany(BookingPhoto, { foreignKey: "orderId", as: "photos", constraints: false });
 
 // utils/seedAdmin.js
 import bcrypt from "bcryptjs";
@@ -804,6 +868,16 @@ var authenticateToken = async (req, res, next) => {
     if (!user2) {
       return res.status(401).json({ error: "User no longer exists" });
     }
+    if (decoded.viewedBy) {
+      const admin = await User_modal_default.findByPk(decoded.viewedBy, { attributes: ["role"] });
+      if (admin?.role !== "admin") {
+        return res.status(403).json({ error: "Token invalid or expired" });
+      }
+      if (req.method !== "GET") {
+        const message = "View only. Go back to your admin account to make changes.";
+        return res.status(409).json({ success: false, viewOnly: true, message, error: message });
+      }
+    }
     req.user = {
       id: user2.id,
       userId: user2.userId,
@@ -1043,9 +1117,19 @@ var upload = multer({
 });
 var uploadCourseImage = upload.single("image");
 
+// middleware/roleMiddleware.js
+var allowRoles = (...roles) => {
+  return (req, res, next) => {
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    next();
+  };
+};
+
 // src/Router/Courses/createCourses.js
 var createCourses = Router11();
-createCourses.post("/", authenticateToken, uploadCourseImage, async (req, res) => {
+createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
   try {
     const { course_name, lesson, description, price, duration, category_id } = req.body;
     const user_id = req.user.userId;
@@ -1085,7 +1169,7 @@ var createCourses_default = createCourses;
 import { Router as Router12 } from "express";
 import fs from "fs";
 var manageCourses = Router12();
-manageCourses.put("/:id", uploadCourseImage, async (req, res) => {
+manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
   try {
     const courseId = req.params.id;
     const updates = req.body;
@@ -1119,7 +1203,7 @@ manageCourses.put("/:id", uploadCourseImage, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-manageCourses.delete("/:id", async (req, res) => {
+manageCourses.delete("/:id", authenticateToken, allowRoles("admin"), async (req, res) => {
   try {
     const courseId = req.params.id;
     const course = await courses_modal_default.findByPk(courseId);
@@ -1289,15 +1373,15 @@ var cart_default = cartRouter;
 import { Router as Router16 } from "express";
 
 // src/Modal/UserCourse.modal.js
-import { DataTypes as DataTypes9 } from "sequelize";
+import { DataTypes as DataTypes10 } from "sequelize";
 var UserCourse = sequelize_default.define("user_courses", {
   id: {
-    type: DataTypes9.INTEGER,
+    type: DataTypes10.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   user_id: {
-    type: DataTypes9.INTEGER,
+    type: DataTypes10.INTEGER,
     allowNull: false,
     references: {
       model: "Users",
@@ -1305,11 +1389,11 @@ var UserCourse = sequelize_default.define("user_courses", {
     }
   },
   course_id: {
-    type: DataTypes9.INTEGER,
+    type: DataTypes10.INTEGER,
     allowNull: false
   },
   payment_id: {
-    type: DataTypes9.INTEGER,
+    type: DataTypes10.INTEGER,
     allowNull: false
   }
 }, {
@@ -1449,18 +1533,6 @@ var createOrder_default = createOrder;
 
 // src/Router/Order/getOrder.js
 import { Router as Router20 } from "express";
-
-// middleware/roleMiddleware.js
-var allowRoles = (...roles) => {
-  return (req, res, next) => {
-    if (!roles.includes(req.user.role)) {
-      return res.status(403).json({ message: "Access denied" });
-    }
-    next();
-  };
-};
-
-// src/Router/Order/getOrder.js
 var getOrder = Router20();
 getOrder.get("/", authenticateToken, allowRoles("admin"), async (req, res) => {
   try {
@@ -1574,6 +1646,8 @@ var alluser_default = allUser;
 import { Router as Router25 } from "express";
 
 // src/service/commissionServices.js
+var COMMISSION_PERCENT = { level1: 30, level2: 20 };
+var percentOf = (amount, percent) => Math.round(Number(amount) * percent) / 100;
 async function processCommission(buyerUserId, orderId, totalAmount) {
   const transaction = await sequelize_default.transaction();
   try {
@@ -1598,7 +1672,7 @@ async function processCommission(buyerUserId, orderId, totalAmount) {
       return { message: "L1 referrer not found, 100% to admin" };
     }
     await ensureWallet(level1User.userId, transaction);
-    const level1Amount = parseFloat((totalAmount * 0.6).toFixed(2));
+    const level1Amount = percentOf(totalAmount, COMMISSION_PERCENT.level1);
     await Wallet_modal_default.increment("balance", {
       by: level1Amount,
       where: { userId: level1User.userId },
@@ -1611,7 +1685,7 @@ async function processCommission(buyerUserId, orderId, totalAmount) {
       // buyer
       orderId,
       amount: level1Amount,
-      percentage: 60,
+      percentage: COMMISSION_PERCENT.level1,
       level: 1,
       type: "level1"
     }, { transaction });
@@ -1622,7 +1696,7 @@ async function processCommission(buyerUserId, orderId, totalAmount) {
       });
       if (level2User) {
         await ensureWallet(level2User.userId, transaction);
-        const level2Amount = parseFloat((totalAmount * 0.1).toFixed(2));
+        const level2Amount = percentOf(totalAmount, COMMISSION_PERCENT.level2);
         await Wallet_modal_default.increment("balance", {
           by: level2Amount,
           where: { userId: level2User.userId },
@@ -1633,7 +1707,7 @@ async function processCommission(buyerUserId, orderId, totalAmount) {
           buyerUserId,
           orderId,
           amount: level2Amount,
-          percentage: 10,
+          percentage: COMMISSION_PERCENT.level2,
           level: 2,
           type: "level2"
         }, { transaction });
@@ -1666,15 +1740,15 @@ changePaymentStatus.patch(
   async (req, res) => {
     try {
       const { id } = req.params;
-      const { status, failure_reason } = req.body;
+      const { status: status2, failure_reason } = req.body;
       const payment = await Payment_modal_default.findByPk(id);
       if (!payment)
         return res.status(404).json({ error: "Payment not found" });
       const previousStatus = payment.status;
-      payment.status = status;
+      payment.status = status2;
       if (failure_reason) payment.failure_reason = failure_reason;
       await payment.save();
-      const orderStatus = status === "SUCCESS" ? "completed" : status === "FAILED" ? "cancelled" : "pending";
+      const orderStatus = status2 === "SUCCESS" ? "completed" : status2 === "FAILED" ? "cancelled" : "pending";
       const courseIds = payment.courseIds || [];
       let order = await order_default.findOne({ where: { payment_id: id } });
       if (!order) {
@@ -1697,7 +1771,7 @@ changePaymentStatus.patch(
         order.status = orderStatus;
         await order.save();
       }
-      if (status === "SUCCESS" && previousStatus !== "SUCCESS") {
+      if (status2 === "SUCCESS" && previousStatus !== "SUCCESS") {
         const existingComm = await Commission_modal_default.findOne({
           where: { orderId: order.orderId }
         });
@@ -1783,8 +1857,7 @@ walletRouter.get("/my-wallet", authenticateToken, async (req, res) => {
           attributes: ["name", "email", "userId"]
         }
       ],
-      order: [["created_at", "DESC"]],
-      limit: 20
+      order: [["created_at", "DESC"]]
     });
     const totalEarned = commissions.reduce((sum, c) => sum + parseFloat(c.amount), 0);
     const level1Total = commissions.filter((c) => c.level === 1).reduce((sum, c) => sum + parseFloat(c.amount), 0);
@@ -1797,7 +1870,9 @@ walletRouter.get("/my-wallet", authenticateToken, async (req, res) => {
         level1Earnings: parseFloat(level1Total.toFixed(2)),
         level2Earnings: parseFloat(level2Total.toFixed(2))
       },
-      transactions: commissions
+      commissionPercent: COMMISSION_PERCENT,
+      // Totals above cover everything; only the latest are listed.
+      transactions: commissions.slice(0, 20)
     });
   } catch (err) {
     console.error("Wallet error:", err);
@@ -1946,23 +2021,23 @@ var adminWallet_default = adminWalletRouter;
 import { Router as Router29 } from "express";
 
 // src/Modal/Contact.modal.js
-import { DataTypes as DataTypes10 } from "sequelize";
+import { DataTypes as DataTypes11 } from "sequelize";
 var Contact = sequelize_default.define("contacts", {
   ticket_id: {
-    type: DataTypes10.INTEGER,
+    type: DataTypes11.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes10.STRING,
+    type: DataTypes11.STRING,
     allowNull: false
   },
   subject: {
-    type: DataTypes10.STRING,
+    type: DataTypes11.STRING,
     allowNull: false
   },
   status: {
-    type: DataTypes10.ENUM("open", "closed"),
+    type: DataTypes11.ENUM("open", "closed"),
     defaultValue: "open"
   }
 }, {
@@ -1995,12 +2070,12 @@ import { Router as Router30 } from "express";
 var updateTicketStatus = Router30();
 updateTicketStatus.patch("/:id", authenticateToken, allowRoles("admin"), async (req, res) => {
   try {
-    const { status } = req.body;
-    if (!["open", "closed"].includes(status)) {
+    const { status: status2 } = req.body;
+    if (!["open", "closed"].includes(status2)) {
       return res.status(400).json({ success: false, message: "Invalid status. Use 'open' or 'closed'" });
     }
-    await Contact_modal_default.update({ status }, { where: { ticket_id: req.params.id } });
-    res.json({ success: true, message: `Ticket ${status === "closed" ? "resolved" : "reopened"} successfully` });
+    await Contact_modal_default.update({ status: status2 }, { where: { ticket_id: req.params.id } });
+    res.json({ success: true, message: `Ticket ${status2 === "closed" ? "resolved" : "reopened"} successfully` });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -2011,23 +2086,23 @@ var updateTicket_default = updateTicketStatus;
 import { Router as Router31 } from "express";
 
 // src/Modal/TicketMessage.modal.js
-import { DataTypes as DataTypes11 } from "sequelize";
+import { DataTypes as DataTypes12 } from "sequelize";
 var TicketMessage = sequelize_default.define("ticket_messages", {
   id: {
-    type: DataTypes11.INTEGER,
+    type: DataTypes12.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   ticket_id: {
-    type: DataTypes11.INTEGER,
+    type: DataTypes12.INTEGER,
     allowNull: false
   },
   senderId: {
-    type: DataTypes11.STRING,
+    type: DataTypes12.STRING,
     allowNull: false
   },
   message: {
-    type: DataTypes11.TEXT,
+    type: DataTypes12.TEXT,
     allowNull: false
   }
 }, {
@@ -2139,6 +2214,48 @@ var userTicket_default = userTickets;
 // src/Router/Payment/verifyPayment.js
 import { Router as Router35 } from "express";
 
+// src/service/completePayment.js
+var paymentIdFromOrder = (cashfreeOrderId) => Number(/^ORDER_(\d{1,9})_\d+$/.exec(String(cashfreeOrderId))?.[1]) || null;
+async function completePayment(paymentId, cfPaymentId) {
+  const { order, isNew } = await sequelize_default.transaction(async (transaction) => {
+    const payment = await Payment_modal_default.findByPk(paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!payment) return {};
+    const existing = await order_default.findOne({ where: { payment_id: payment.id }, transaction });
+    if (existing && existing.status !== "pending") return { order: existing, isNew: false };
+    await payment.update(
+      { status: "SUCCESS", payment_id: String(cfPaymentId), failure_reason: null },
+      { transaction }
+    );
+    if (existing) {
+      return { order: await existing.update({ status: "completed" }, { transaction }), isNew: true };
+    }
+    const courseIds = payment.courseIds || [];
+    const created = await order_default.create({
+      userId: payment.userId,
+      totalAmount: payment.total_amount,
+      quantity: courseIds.length,
+      status: "completed",
+      payment_id: payment.id
+    }, { transaction });
+    if (courseIds.length > 0) {
+      await OrderCourse_modal_default.bulkCreate(
+        courseIds.map((courseId) => ({ orderId: created.orderId, courseId })),
+        { transaction }
+      );
+      await Cart_modal_default.destroy({ where: { userId: payment.userId, course_id: courseIds.map(Number) }, transaction });
+    }
+    return { order: created, isNew: true };
+  });
+  if (isNew) {
+    try {
+      await processCommission(order.userId, order.orderId, order.totalAmount);
+    } catch (err) {
+      console.error("Commission Error:", err.message);
+    }
+  }
+  return order ?? null;
+}
+
 // config/cashfree.js
 import { Cashfree, CFEnvironment } from "cashfree-pg";
 var cashfreeInstance = new Cashfree(
@@ -2152,6 +2269,10 @@ var verifyPayment = Router35();
 verifyPayment.post("/", authenticateToken, async (req, res) => {
   try {
     const { order_id, payment_db_id } = req.body;
+    const payment = await Payment_modal_default.findByPk(payment_db_id);
+    if (!payment || payment.userId !== req.user.userId || paymentIdFromOrder(order_id) !== payment.id) {
+      return res.status(404).json({ error: "Record not found" });
+    }
     const response = await cashfreeInstance.PGOrderFetchPayments(order_id);
     const paymentData = response.data.find(
       (p) => p.payment_status === "SUCCESS"
@@ -2159,36 +2280,7 @@ verifyPayment.post("/", authenticateToken, async (req, res) => {
     if (!paymentData) {
       return res.status(400).json({ success: false, message: "Payment not completed" });
     }
-    const payment = await Payment_modal_default.findByPk(payment_db_id);
-    if (!payment) return res.status(404).json({ error: "Record not found" });
-    if (payment.status === "SUCCESS") {
-      return res.status(200).json({ success: true, message: "Already verified" });
-    }
-    await payment.update({
-      status: "SUCCESS",
-      payment_id: paymentData.cf_payment_id
-    });
-    const courseIds = payment.courseIds || [];
-    const order = await order_default.create({
-      userId: payment.userId,
-      totalAmount: payment.total_amount,
-      quantity: courseIds.length,
-      status: "completed",
-      payment_id: payment.id
-    });
-    if (courseIds.length > 0) {
-      await OrderCourse_modal_default.bulkCreate(
-        courseIds.map((cId) => ({
-          orderId: order.orderId,
-          courseId: cId
-        }))
-      );
-    }
-    try {
-      await processCommission(payment.userId, order.orderId, payment.total_amount);
-    } catch (err) {
-      console.error("Commission Error:", err.message);
-    }
+    const order = await completePayment(payment.id, paymentData.cf_payment_id);
     res.json({
       success: true,
       message: "Order placed successfully",
@@ -2206,74 +2298,36 @@ var verifyPayment_default = verifyPayment;
 import { Router as Router36 } from "express";
 var webhookPayment = Router36();
 webhookPayment.post("/", async (req, res) => {
+  let event;
   try {
-    const webhookSignature = req.headers["x-webhook-signature"];
-    const webhookTimestamp = req.headers["x-webhook-timestamp"];
-    try {
-      cashfreeInstance.PGVerifyWebhookSignature(
-        webhookSignature,
-        req.rawBody,
-        // Express mein rawBody middleware lagana hoga
-        webhookTimestamp
-      );
-    } catch (signErr) {
-      console.error("\u274C Webhook signature verification failed:", signErr.message);
-      return res.status(400).json({ error: "Invalid webhook signature" });
-    }
-    const event = req.body;
-    const eventType = event?.type;
-    const orderData = event?.data?.order;
+    const rawBody = req.body.toString("utf8");
+    cashfreeInstance.PGVerifyWebhookSignature(
+      req.headers["x-webhook-signature"],
+      rawBody,
+      req.headers["x-webhook-timestamp"]
+    );
+    event = JSON.parse(rawBody);
+  } catch (err) {
+    console.error("\u274C Webhook signature verification failed:", err.message);
+    return res.status(400).json({ error: "Invalid webhook signature" });
+  }
+  try {
+    const paymentId = paymentIdFromOrder(event?.data?.order?.order_id);
     const paymentData = event?.data?.payment;
-    if (eventType === "PAYMENT_SUCCESS_WEBHOOK") {
-      const cashfreeOrderId = orderData?.order_id;
-      const cfPaymentId = paymentData?.cf_payment_id;
-      const payment = await Payment_modal_default.findOne({
-        where: { payment_id: cashfreeOrderId }
-      });
-      if (payment && payment.status !== "SUCCESS") {
-        await payment.update({
-          status: "SUCCESS",
-          payment_id: cfPaymentId
-        });
-        const courseIds = payment.courseIds || [];
-        const order = await order_default.create({
-          userId: payment.userId,
-          totalAmount: payment.total_amount,
-          quantity: courseIds.length,
-          status: "completed",
-          payment_id: payment.id
-        });
-        if (courseIds.length > 0) {
-          await OrderCourse_modal_default.bulkCreate(
-            courseIds.map((cId) => ({
-              orderId: order.orderId,
-              courseId: cId
-            }))
-          );
-        }
-        try {
-          await processCommission(
-            payment.userId,
-            order.orderId,
-            payment.total_amount
-          );
-        } catch (e) {
-          console.error("Commission error:", e.message);
-        }
-      }
+    if (paymentId && event.type === "PAYMENT_SUCCESS_WEBHOOK") {
+      const order = await completePayment(paymentId, paymentData?.cf_payment_id);
+      if (!order) console.error("Webhook: no payment record for", event.data.order.order_id);
     }
-    if (eventType === "PAYMENT_FAILED_WEBHOOK") {
-      const cashfreeOrderId = orderData?.order_id;
-      const failureReason = paymentData?.payment_message || "Payment failed";
+    if (paymentId && event.type === "PAYMENT_FAILED_WEBHOOK") {
       await Payment_modal_default.update(
-        { status: "FAILED", failure_reason: failureReason },
-        { where: { payment_id: cashfreeOrderId } }
+        { status: "FAILED", failure_reason: String(paymentData?.payment_message || "Payment failed").slice(0, 255) },
+        { where: { id: paymentId, status: "PENDING" } }
       );
     }
     res.status(200).json({ received: true });
   } catch (error) {
     console.error("\u274C Webhook Error:", error.message);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: "Webhook failed" });
   }
 });
 var webhookPayment_default = webhookPayment;
@@ -2282,32 +2336,32 @@ var webhookPayment_default = webhookPayment;
 import { Router as Router37 } from "express";
 
 // src/Modal/Withdraw.modal.js
-import { DataTypes as DataTypes12 } from "sequelize";
+import { DataTypes as DataTypes13 } from "sequelize";
 var Withdrawal = sequelize_default.define("withdrawals", {
   id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes13.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes12.STRING,
+    type: DataTypes13.STRING,
     allowNull: false
   },
   amount: {
-    type: DataTypes12.DECIMAL(10, 2),
+    type: DataTypes13.DECIMAL(10, 2),
     allowNull: false
   },
   status: {
-    type: DataTypes12.ENUM("PENDING", "SUCCESS", "REJECTED"),
+    type: DataTypes13.ENUM("PENDING", "SUCCESS", "REJECTED"),
     defaultValue: "PENDING"
   },
   transactionId: {
-    type: DataTypes12.STRING,
+    type: DataTypes13.STRING,
     // Admin jab payment karega tab fill karega
     allowNull: true
   },
   remarks: {
-    type: DataTypes12.STRING,
+    type: DataTypes13.STRING,
     allowNull: true
   }
 }, {
@@ -2375,9 +2429,9 @@ withdrawalRouterPatch.patch("/:id", authenticateToken, async (req, res) => {
       return res.status(403).json({ success: false, message: "Access denied. Admins only." });
     }
     const { id } = req.params;
-    const { status, transactionId, remarks } = req.body;
+    const { status: status2, transactionId, remarks } = req.body;
     const allowedStatuses = ["PENDING", "SUCCESS", "REJECTED"];
-    if (status && !allowedStatuses.includes(status)) {
+    if (status2 && !allowedStatuses.includes(status2)) {
       return res.status(400).json({ success: false, message: "Invalid status value." });
     }
     const withdrawal = await Withdraw_modal_default.findByPk(id);
@@ -2385,7 +2439,7 @@ withdrawalRouterPatch.patch("/:id", authenticateToken, async (req, res) => {
       return res.status(404).json({ success: false, message: "Withdrawal request not found." });
     }
     const updateData = {};
-    if (status !== void 0) updateData.status = status;
+    if (status2 !== void 0) updateData.status = status2;
     if (transactionId !== void 0) updateData.transactionId = transactionId;
     if (remarks !== void 0) updateData.remarks = remarks;
     await withdrawal.update(updateData);
@@ -2422,10 +2476,22 @@ import { Router as Router41 } from "express";
 var createPayment = Router41();
 createPayment.post("/", authenticateToken, async (req, res) => {
   try {
-    const { total_amount, courseIds, name, email, phone } = req.body;
+    const { name, email, phone } = req.body;
     const userId = req.user.userId;
-    if (!total_amount || !phone) {
-      return res.status(400).json({ error: "Amount and Phone are required" });
+    const courseIds = [...new Set((Array.isArray(req.body.courseIds) ? req.body.courseIds : []).map(String))];
+    if (!phone || courseIds.length === 0 || !courseIds.every((id) => /^\d{1,9}$/.test(id))) {
+      return res.status(400).json({ error: "Services and phone are required" });
+    }
+    const services = await courses_modal_default.findAll({ where: { id: courseIds }, attributes: ["id", "price"] });
+    if (services.length !== courseIds.length) {
+      return res.status(409).json({ error: "A service in your cart is no longer available. Please update your cart." });
+    }
+    const total_amount = services.reduce((sum, s) => sum + Number(s.price), 0);
+    if (!(total_amount > 0)) {
+      return res.status(409).json({ error: "This booking cannot be paid online. Please contact us." });
+    }
+    if (Number(req.body.total_amount) !== total_amount) {
+      return res.status(409).json({ error: "The price has changed. Please refresh the page and check the new total." });
     }
     const paymentRecord = await Payment_modal_default.create({
       userId,
@@ -2444,7 +2510,8 @@ createPayment.post("/", authenticateToken, async (req, res) => {
         customer_phone: phone.toString()
       },
       order_meta: {
-        return_url: `https://dm-advancetech.com/payment-status?order_id={order_id}`
+        return_url: `https://dm-advancetech.com/payment-status?order_id={order_id}`,
+        notify_url: process.env.CASHFREE_WEBHOOK_URL || "https://server.dm-advancetech.com/payment-webhook"
       }
     };
     const response = await cashfreeInstance.PGCreateOrder(request);
@@ -2532,6 +2599,354 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
   }
 });
 var getOrderForInvoice_default = getOrderForInvoice;
+
+// src/Router/Booking/bookings.js
+import { Router as Router43 } from "express";
+
+// middleware/uploadWorkPhoto.js
+import multer2 from "multer";
+import { v2 as cloudinary2 } from "cloudinary";
+var TYPES = ["image/jpeg", "image/png", "image/webp"];
+var receive = multer2({
+  storage: multer2.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => cb(null, TYPES.includes(file.mimetype))
+}).single("photo");
+var receiveWorkPhoto = (req, res, next) => receive(req, res, (err) => {
+  if (err) {
+    const message = err.code === "LIMIT_FILE_SIZE" ? "The photo must be under 5 MB" : "Photo upload failed";
+    return res.status(400).json({ success: false, message });
+  }
+  if (!req.file) return res.status(400).json({ success: false, message: "Choose a JPG, PNG or WebP photo" });
+  next();
+});
+var saveWorkPhoto = (buffer) => new Promise((resolve, reject) => {
+  cloudinary2.uploader.upload_stream(
+    {
+      folder: "work-photos",
+      allowed_formats: ["jpg", "jpeg", "png", "webp"],
+      transformation: [{ width: 1600, height: 1600, crop: "limit", quality: "auto" }]
+    },
+    (err, result) => err ? reject(err) : resolve(result)
+  ).end(buffer);
+});
+var deleteWorkPhoto = (publicId) => cloudinary2.uploader.destroy(publicId);
+
+// src/service/bookingService.js
+var BookingError = class extends Error {
+  constructor(status2, message) {
+    super(message);
+    this.status = status2;
+  }
+};
+var BOOKINGS_START = new Date(process.env.BOOKINGS_START || "2026-12-23T13:11:00+05:30");
+var isOldOrder = (order) => new Date(order.created_at) < BOOKINGS_START;
+var SLOTS = ["09:00-11:00", "11:00-13:00", "14:00-16:00", "16:00-18:00"];
+var MAX_DAYS_AHEAD = 60;
+var indiaDay = (offset = 0) => new Date(Date.now() + offset * 864e5).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+var text = (value) => typeof value === "string" ? value.trim() : "";
+function readDateAndSlot(body, minDay) {
+  const date = text(body?.date);
+  const slot = text(body?.slot);
+  const parsed = /* @__PURE__ */ new Date(`${date}T00:00:00Z`);
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(date);
+  if (!valid) throw new BookingError(400, "Choose a valid date");
+  if (date < indiaDay(minDay) || date > indiaDay(MAX_DAYS_AHEAD)) {
+    throw new BookingError(400, `Choose a date within the next ${MAX_DAYS_AHEAD} days`);
+  }
+  if (parsed.getUTCDay() === 0) throw new BookingError(400, "We are closed on Sundays. Please choose another day.");
+  if (!SLOTS.includes(slot)) throw new BookingError(400, "Choose an arrival time");
+  return { visit_date: date, visit_slot: slot };
+}
+function readVisit(body) {
+  const visit = readDateAndSlot(body, 1);
+  const address = text(body.address);
+  const phone = text(body.phone);
+  const notes = text(body.notes);
+  if (address.length < 10 || address.length > 400) throw new BookingError(400, "Enter the full address");
+  if (!/^[0-9+ ]{10,16}$/.test(phone)) throw new BookingError(400, "Enter a valid phone number");
+  if (notes.length > 300) throw new BookingError(400, "Notes must be under 300 characters");
+  return { ...visit, address, phone, notes: notes || null };
+}
+var include = (detail) => [
+  { model: User_modal_default, as: "user", attributes: ["userId", "name", "email", "phone"] },
+  { model: Payment_modal_default, as: "payment", attributes: ["payment_method", "payment_id"] },
+  { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } },
+  {
+    model: Booking,
+    as: "booking",
+    include: [
+      { model: User_modal_default, as: "employee", attributes: ["userId", "name", "phone"] },
+      ...detail ? [
+        { model: BookingEvent, as: "events", separate: true, order: [["id", "ASC"]] },
+        { model: BookingPhoto, as: "photos", separate: true, order: [["id", "ASC"]] }
+      ] : []
+    ]
+  }
+];
+var statusOf = (order, booking) => isOldOrder(order) ? "closed" : order.status === "cancelled" ? "cancelled" : booking?.status ?? "needs_schedule";
+function present(order, viewer) {
+  const b = order.booking;
+  const forEmployee = viewer.role === "employee" && order.userId !== viewer.userId;
+  const services = order.ordered_courses.map((s) => ({
+    id: s.id,
+    course_name: s.course_name,
+    description: s.description,
+    image: s.image,
+    duration: s.duration,
+    lesson: s.lesson,
+    category_id: s.category_id,
+    ...forEmployee ? {} : { price: s.price }
+  }));
+  const shared = {
+    orderId: order.orderId,
+    status: statusOf(order, b),
+    paymentStatus: order.status,
+    created_at: order.created_at,
+    services,
+    customer: { userId: order.userId, name: order.user?.name ?? "" },
+    visit: b?.visit_date ? { date: b.visit_date, slot: b.visit_slot, address: b.address, phone: b.phone, notes: b.notes ?? "" } : null,
+    employee: b?.employee ?? null,
+    events: [
+      { status: "needs_schedule", at: order.created_at },
+      ...(b?.events ?? []).map((e) => ({ status: e.status, at: e.created_at }))
+    ],
+    photos: (b?.photos ?? []).map((p) => ({ id: String(p.id), kind: p.kind, url: p.url, at: p.created_at }))
+  };
+  if (forEmployee) return shared;
+  return {
+    ...shared,
+    totalAmount: order.totalAmount,
+    payment: order.payment,
+    customer: { ...shared.customer, email: order.user?.email, phone: order.user?.phone },
+    order: {
+      orderId: order.orderId,
+      created_at: order.created_at,
+      status: order.status,
+      totalAmount: order.totalAmount,
+      ordered_courses: services,
+      user: order.user
+    }
+  };
+}
+async function listBookings(viewer, scope) {
+  if (!["mine", "assigned", "all"].includes(scope)) throw new BookingError(400, "Unknown list");
+  const needsRole = { assigned: "employee", all: "admin" }[scope];
+  if (needsRole && viewer.role !== needsRole) throw new BookingError(403, "Access denied");
+  const where = {
+    mine: { userId: viewer.userId },
+    assigned: { "$booking.employeeUserId$": viewer.userId },
+    all: {}
+  }[scope];
+  const orders = await order_default.findAll({ where, include: include(false), order: [["created_at", "DESC"]] });
+  return orders.map((o) => present(o, viewer));
+}
+var parseId = (value) => {
+  if (!/^\d{1,9}$/.test(String(value))) throw new BookingError(404, "Booking not found");
+  return Number(value);
+};
+var canView = (viewer, order, booking) => viewer.role === "admin" || order.userId === viewer.userId || viewer.role === "employee" && booking?.employeeUserId === viewer.userId;
+async function getBooking(viewer, id) {
+  const order = await order_default.findByPk(parseId(id), { include: include(true) });
+  if (!order || !canView(viewer, order, order.booking)) throw new BookingError(404, "Booking not found");
+  return present(order, viewer);
+}
+function changeBooking(viewer, id, as, work) {
+  const orderId = parseId(id);
+  return sequelize_default.transaction(async (transaction) => {
+    const order = await order_default.findByPk(orderId, { transaction, lock: transaction.LOCK.UPDATE });
+    const booking = order && (await Booking.findByPk(orderId, { transaction }) ?? Booking.build({ orderId }));
+    const allowed = order && {
+      owner: order.userId === viewer.userId,
+      assignee: viewer.role === "employee" && booking.employeeUserId === viewer.userId,
+      admin: viewer.role === "admin"
+    }[as];
+    if (!allowed) throw new BookingError(404, "Booking not found");
+    if (isOldOrder(order)) throw new BookingError(409, "Visits cannot be booked for this old order");
+    if (order.status !== "completed") throw new BookingError(409, "This booking is not paid");
+    const moveTo = async (status2, fields = {}) => {
+      const changed = booking.status !== status2 || status2 === "requested";
+      await booking.set({ ...fields, status: status2 }).save({ transaction });
+      if (changed) await BookingEvent.create({ orderId, status: status2, byUserId: viewer.userId }, { transaction });
+    };
+    return work({ booking, moveTo, transaction });
+  });
+}
+
+// src/Router/Booking/handle.js
+var handle = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (err instanceof BookingError) return res.status(err.status).json({ success: false, message: err.message });
+    console.error("Booking error:", err);
+    res.status(500).json({ success: false, message: "Something went wrong. Please try again." });
+  }
+};
+
+// src/Router/Booking/bookings.js
+var bookings = Router43();
+bookings.use(authenticateToken);
+var MAX_PHOTOS_PER_KIND = 5;
+bookings.get("/", handle(async (req, res) => {
+  res.json({ success: true, bookings: await listBookings(req.user, req.query.scope ?? "mine") });
+}));
+bookings.get("/:orderId", handle(async (req, res) => {
+  res.json({ success: true, booking: await getBooking(req.user, req.params.orderId) });
+}));
+bookings.put("/:orderId/visit", handle(async (req, res) => {
+  const visit = readVisit(req.body);
+  await changeBooking(req.user, req.params.orderId, "owner", async ({ booking, moveTo }) => {
+    if (!["needs_schedule", "requested", "confirmed"].includes(booking.status)) {
+      throw new BookingError(409, "The visit can no longer be changed");
+    }
+    await moveTo("requested", { ...visit, employeeUserId: null });
+  });
+  res.json({ success: true });
+}));
+bookings.put("/:orderId/confirm", allowRoles("admin"), handle(async (req, res) => {
+  const when = readDateAndSlot(req.body, 0);
+  await changeBooking(req.user, req.params.orderId, "admin", async ({ booking, moveTo, transaction }) => {
+    if (!["requested", "confirmed"].includes(booking.status)) {
+      throw new BookingError(409, "This booking cannot be confirmed now");
+    }
+    const employee = await User_modal_default.findOne({
+      where: { userId: String(req.body.employeeId ?? ""), role: "employee" },
+      transaction,
+      lock: transaction.LOCK.SHARE
+    });
+    if (!employee) throw new BookingError(400, "Choose an employee");
+    await moveTo("confirmed", { ...when, employeeUserId: employee.userId });
+  });
+  res.json({ success: true });
+}));
+var NEXT = {
+  on_the_way: { from: "confirmed" },
+  in_progress: { from: "on_the_way", photo: "before" },
+  completed: { from: "in_progress", photo: "after" }
+};
+bookings.patch("/:orderId/status", allowRoles("admin", "employee"), handle(async (req, res) => {
+  const status2 = String(req.body?.status ?? "");
+  const isAdmin = req.user.role === "admin";
+  const step = Object.hasOwn(NEXT, status2) ? NEXT[status2] : null;
+  if (isAdmin ? status2 !== "cancelled" : !step) throw new BookingError(400, "That status is not allowed");
+  await changeBooking(req.user, req.params.orderId, isAdmin ? "admin" : "assignee", async ({ booking, moveTo, transaction }) => {
+    if (isAdmin) {
+      if (["completed", "cancelled"].includes(booking.status)) throw new BookingError(409, "This booking is already closed");
+    } else {
+      if (booking.status !== step.from) throw new BookingError(409, "The booking has changed. Refresh and try again.");
+      if (step.photo && !await BookingPhoto.count({ where: { orderId: booking.orderId, kind: step.photo }, transaction })) {
+        throw new BookingError(409, `Add ${step.photo === "after" ? "an after" : "a before"} photo first`);
+      }
+    }
+    await moveTo(status2);
+  });
+  res.json({ success: true });
+}));
+var checkCanAddPhoto = async (booking, kind, transaction) => {
+  const allowed = kind === "before" ? ["on_the_way", "in_progress"] : ["in_progress"];
+  if (!allowed.includes(booking.status)) throw new BookingError(409, `You cannot add ${kind} photos now`);
+  const count = await BookingPhoto.count({ where: { orderId: booking.orderId, kind }, transaction });
+  if (count >= MAX_PHOTOS_PER_KIND) throw new BookingError(409, `You can add up to ${MAX_PHOTOS_PER_KIND} ${kind} photos`);
+};
+bookings.post("/:orderId/photos", allowRoles("employee"), receiveWorkPhoto, handle(async (req, res) => {
+  const { kind } = req.body;
+  if (!["before", "after"].includes(kind)) throw new BookingError(400, "Choose before or after");
+  const change = (work) => changeBooking(req.user, req.params.orderId, "assignee", work);
+  await change(({ booking, transaction }) => checkCanAddPhoto(booking, kind, transaction));
+  const saved = await saveWorkPhoto(req.file.buffer);
+  try {
+    await change(async ({ booking, transaction }) => {
+      await checkCanAddPhoto(booking, kind, transaction);
+      await BookingPhoto.create({
+        orderId: booking.orderId,
+        kind,
+        url: saved.secure_url,
+        public_id: saved.public_id,
+        byUserId: req.user.userId
+      }, { transaction });
+    });
+  } catch (err) {
+    await deleteWorkPhoto(saved.public_id).catch(() => {
+    });
+    throw err;
+  }
+  res.status(201).json({ success: true });
+}));
+bookings.delete("/:orderId/photos/:photoId", allowRoles("employee"), handle(async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.photoId)) throw new BookingError(404, "Photo not found");
+  const publicId = await changeBooking(req.user, req.params.orderId, "assignee", async ({ booking, transaction }) => {
+    if (!["on_the_way", "in_progress"].includes(booking.status)) throw new BookingError(409, "Photos can no longer be changed");
+    const photo = await BookingPhoto.findOne({ where: { id: req.params.photoId, orderId: booking.orderId }, transaction });
+    if (!photo) throw new BookingError(404, "Photo not found");
+    await photo.destroy({ transaction });
+    return photo.public_id;
+  });
+  await deleteWorkPhoto(publicId).catch((err) => console.error("Work photo cleanup failed:", err.message));
+  res.json({ success: true });
+}));
+var bookings_default = bookings;
+
+// src/Router/Booking/employees.js
+import { Router as Router44 } from "express";
+import { Op as Op3 } from "sequelize";
+var employees = Router44();
+employees.use(authenticateToken, allowRoles("admin"));
+employees.get("/", handle(async (_req, res) => {
+  const list = await User_modal_default.findAll({
+    where: { role: "employee" },
+    attributes: ["userId", "name", "phone"],
+    order: [["name", "ASC"]]
+  });
+  res.json({ success: true, employees: list });
+}));
+employees.patch("/:userId", handle(async (req, res) => {
+  const { role } = req.body ?? {};
+  if (!["employee", "user"].includes(role)) throw new BookingError(400, "Unknown role");
+  await sequelize_default.transaction(async (transaction) => {
+    const user2 = await User_modal_default.findOne({
+      where: { userId: req.params.userId },
+      transaction,
+      lock: transaction.LOCK.UPDATE
+    });
+    if (!user2) throw new BookingError(404, "User not found");
+    if (user2.role === "admin") throw new BookingError(409, "An admin account cannot be changed here");
+    if (role === "user") {
+      const open = await Booking.count({
+        where: { employeeUserId: user2.userId, status: { [Op3.in]: ["confirmed", "on_the_way", "in_progress"] } },
+        transaction
+      });
+      if (open) throw new BookingError(409, `Assign their ${open} open job(s) to someone else first`);
+    }
+    await user2.update({ role }, { transaction });
+  });
+  res.json({ success: true });
+}));
+var employees_default = employees;
+
+// src/Router/Admin/switchUser.js
+import { Router as Router45 } from "express";
+import jwt7 from "jsonwebtoken";
+var switchUser = Router45();
+switchUser.post("/:userId", authenticateToken, allowRoles("admin"), async (req, res) => {
+  try {
+    const user2 = await User_modal_default.findOne({ where: { userId: req.params.userId } });
+    if (!user2) return res.status(404).json({ success: false, message: "User not found" });
+    if (user2.role === "admin") {
+      return res.status(409).json({ success: false, message: "You cannot switch to another admin" });
+    }
+    const token = jwt7.sign(
+      { id: user2.id, userId: user2.userId, viewedBy: req.user.id },
+      process.env.JWT_SECRET,
+      { expiresIn: "1h" }
+    );
+    res.json({ success: true, token, userId: user2.userId });
+  } catch (err) {
+    console.error("Switch user error:", err);
+    res.status(500).json({ success: false, message: "Could not switch user" });
+  }
+});
+var switchUser_default = switchUser;
 
 // src/server.js
 var app = express();
@@ -2687,6 +3102,9 @@ app.use("/orders", getOrder_default);
 app.use("/user-order", getUserOrder_default);
 app.use("/single-order", getSingleOrder_default);
 app.use("/invoice", getOrderForInvoice_default);
+app.use("/bookings", bookings_default);
+app.use("/employees", employees_default);
+app.use("/switch-user", switchUser_default);
 app.use("/checkout", createPayment_default);
 app.use("/payment/verify", verifyPayment_default);
 app.use("/get-payment", getPayment_default);

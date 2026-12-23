@@ -4,10 +4,11 @@ import User from "../../Modal/User.modal.js";
 // fs ki ab zaroorat nahi hai agar aap sirf Cloudinary use kar rahe hain
 import { uploadCourseImage } from "../../../middleware/upload.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
+import { allowRoles } from "../../../middleware/roleMiddleware.js";
 
 const createCourses = Router();
 
-createCourses.post("/", authenticateToken, uploadCourseImage, async (req, res) => {
+createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
   try {
     const { course_name, lesson, description, price, duration, category_id } = req.body;
     const user_id = req.user.userId;

@@ -17,7 +17,7 @@ const User = sequelize.define("users", {
     unique: true
   },
   role: {
-    type: DataTypes.ENUM("user", "admin"),
+    type: DataTypes.ENUM("user", "admin", "employee"),
     defaultValue: "user"
   },
   phone: {

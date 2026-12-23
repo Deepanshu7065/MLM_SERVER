@@ -1,9 +1,7 @@
 import { Router } from "express";
 import Payment from "../../Modal/Payment.modal.js";
-import Order from "../../Modal/order.js";
-import OrderCourses from "../../Modal/OrderCourse.modal.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
-import { processCommission } from "../../service/commissionServices.js";
+import { completePayment, paymentIdFromOrder } from "../../service/completePayment.js";
 import { Cashfree } from "../../../config/cashfree.js";
 
 const verifyPayment = Router();
@@ -11,6 +9,17 @@ const verifyPayment = Router();
 verifyPayment.post("/", authenticateToken, async (req, res) => {
   try {
     const { order_id, payment_db_id } = req.body;
+
+    // The Cashfree order must be the one checkout created for this customer's payment.
+    // Otherwise a cheap payment could be used to confirm an expensive booking.
+    const payment = await Payment.findByPk(payment_db_id);
+    if (
+      !payment ||
+      payment.userId !== req.user.userId ||
+      paymentIdFromOrder(order_id) !== payment.id
+    ) {
+      return res.status(404).json({ error: "Record not found" });
+    }
 
     // Cashfree se payments fetch karo
     const response = await Cashfree.PGOrderFetchPayments(order_id);
@@ -24,47 +33,7 @@ verifyPayment.post("/", authenticateToken, async (req, res) => {
         .json({ success: false, message: "Payment not completed" });
     }
 
-    const payment = await Payment.findByPk(payment_db_id);
-    if (!payment) return res.status(404).json({ error: "Record not found" });
-
-    // Already verified ho chuka hai toh skip karo
-    if (payment.status === "SUCCESS") {
-      return res
-        .status(200)
-        .json({ success: true, message: "Already verified" });
-    }
-
-    // 1. Payment record update karo
-    await payment.update({
-      status: "SUCCESS",
-      payment_id: paymentData.cf_payment_id,
-    });
-
-    // 2. Order create karo
-    const courseIds = payment.courseIds || [];
-    const order = await Order.create({
-      userId: payment.userId,
-      totalAmount: payment.total_amount,
-      quantity: courseIds.length,
-      status: "completed",
-      payment_id: payment.id,
-    });
-
-    if (courseIds.length > 0) {
-      await OrderCourses.bulkCreate(
-        courseIds.map((cId) => ({
-          orderId: order.orderId,
-          courseId: cId,
-        }))
-      );
-    }
-
-    // 3. Commission process karo
-    try {
-      await processCommission(payment.userId, order.orderId, payment.total_amount);
-    } catch (err) {
-      console.error("Commission Error:", err.message);
-    }
+    const order = await completePayment(payment.id, paymentData.cf_payment_id);
 
     // ✅ orderId response mein bhejo — invoice fetch ke liye
     res.json({

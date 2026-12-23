@@ -4,11 +4,16 @@ import Wallet from "../Modal/Wallet.modal.js";
 import Commission from "../Modal/Commission.modal.js";
 import sequelize from "../DB/sequelize.js";
 
+// The only place the rates are set. The customer dashboard shows these same numbers.
+export const COMMISSION_PERCENT = { level1: 30, level2: 20 };
+
+const percentOf = (amount, percent) => Math.round(Number(amount) * percent) / 100;
+
 /**
  * Commission Distribution:
  * - Koi referral nahi  → 100% admin
- * - Sirf L1 hai        → 60% L1,       40% admin
- * - L1 + L2 dono hain  → 60% L1, 10% L2, 30% admin
+ * - Sirf L1 hai        → 30% L1,       70% admin
+ * - L1 + L2 dono hain  → 30% L1, 20% L2, 50% admin
  */
 export async function processCommission(buyerUserId, orderId, totalAmount) {
     const transaction = await sequelize.transaction();
@@ -35,7 +40,7 @@ export async function processCommission(buyerUserId, orderId, totalAmount) {
         }
 
         // ================================================
-        // LEVEL 1: Direct Referrer → 60%
+        // LEVEL 1: Direct Referrer
         // ================================================
         const level1User = await User.findOne({ 
             where: { id: buyer.ref_by_id },
@@ -50,7 +55,7 @@ export async function processCommission(buyerUserId, orderId, totalAmount) {
 
         await ensureWallet(level1User.userId, transaction);
 
-        const level1Amount = parseFloat((totalAmount * 0.60).toFixed(2));
+        const level1Amount = percentOf(totalAmount, COMMISSION_PERCENT.level1);
 
         await Wallet.increment("balance", {
             by: level1Amount,
@@ -63,7 +68,7 @@ export async function processCommission(buyerUserId, orderId, totalAmount) {
             buyerUserId: buyerUserId,         // buyer
             orderId,
             amount:      level1Amount,
-            percentage:  60,
+            percentage:  COMMISSION_PERCENT.level1,
             level:       1,
             type:        "level1"
         }, { transaction });
@@ -71,7 +76,7 @@ export async function processCommission(buyerUserId, orderId, totalAmount) {
         // console.log(`✅ L1 Commission: ₹${level1Amount} → ${level1User.userId} (${level1User.name})`);
 
         // ================================================
-        // LEVEL 2: L1 ka Parent → 10%
+        // LEVEL 2: L1 ka Parent
         // ================================================
         if (level1User.ref_by_id) {
             const level2User = await User.findOne({ 
@@ -82,7 +87,7 @@ export async function processCommission(buyerUserId, orderId, totalAmount) {
             if (level2User) {
                 await ensureWallet(level2User.userId, transaction);
 
-                const level2Amount = parseFloat((totalAmount * 0.10).toFixed(2));
+                const level2Amount = percentOf(totalAmount, COMMISSION_PERCENT.level2);
 
                 await Wallet.increment("balance", {
                     by: level2Amount,
@@ -95,7 +100,7 @@ export async function processCommission(buyerUserId, orderId, totalAmount) {
                     buyerUserId: buyerUserId,
                     orderId,
                     amount:      level2Amount,
-                    percentage:  10,
+                    percentage:  COMMISSION_PERCENT.level2,
                     level:       2,
                     type:        "level2"
                 }, { transaction });

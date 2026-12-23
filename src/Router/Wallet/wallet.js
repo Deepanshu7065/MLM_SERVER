@@ -2,6 +2,7 @@
 import { Router } from "express";
 import Wallet from "../../Modal/Wallet.modal.js";
 import Commission from "../../Modal/Commission.modal.js";
+import { COMMISSION_PERCENT } from "../../service/commissionServices.js";
 import User from "../../Modal/User.modal.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
@@ -29,8 +30,7 @@ walletRouter.get("/my-wallet", authenticateToken, async (req, res) => {
           attributes: ["name", "email", "userId"]
         }
       ],
-      order: [["created_at", "DESC"]],
-      limit: 20
+      order: [["created_at", "DESC"]]
     });
 
     // Summary
@@ -50,7 +50,9 @@ walletRouter.get("/my-wallet", authenticateToken, async (req, res) => {
         level1Earnings: parseFloat(level1Total.toFixed(2)),
         level2Earnings: parseFloat(level2Total.toFixed(2)),
       },
-      transactions: commissions
+      commissionPercent: COMMISSION_PERCENT,
+      // Totals above cover everything; only the latest are listed.
+      transactions: commissions.slice(0, 20)
     });
   } catch (err) {
     console.error("Wallet error:", err);

@@ -7,6 +7,7 @@ import Payment from "./Payment.modal.js";
 import User from "./User.modal.js";
 import Wallet from "./Wallet.modal.js";
 import Commission from "./Commission.modal.js";
+import { Booking, BookingEvent, BookingPhoto } from "./Booking.modal.js";
 
 // ---- Existing associations (unchanged) ----
 User.hasMany(Order, { foreignKey: "userId", sourceKey: "userId" });
@@ -86,4 +87,13 @@ Commission.belongsTo(Order, {
     constraints: false       // ✅ Yahi fix hai
 });
 
-export { User, Courses, Payment, Order, OrderCourses, CartItem, Wallet, Commission };
+// ---- Bookings: the visit and work done for a paid order ----
+Order.hasOne(Booking, { foreignKey: "orderId", as: "booking", constraints: false });
+Booking.belongsTo(User, { foreignKey: "employeeUserId", targetKey: "userId", as: "employee", constraints: false });
+Booking.hasMany(BookingEvent, { foreignKey: "orderId", as: "events", constraints: false });
+Booking.hasMany(BookingPhoto, { foreignKey: "orderId", as: "photos", constraints: false });
+
+export {
+    User, Courses, Payment, Order, OrderCourses, CartItem, Wallet, Commission,
+    Booking, BookingEvent, BookingPhoto,
+};

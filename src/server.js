@@ -53,6 +53,9 @@ import withdrawalRouterPatch from './Router/Withdraw/withdraw.patch.js';
 import withdrawalUserRouterGet from './Router/Withdraw/withdraw.user.get.js';
 import createPayment from './Router/Payment/createPayment.js';
 import getOrderForInvoice from './Router/Order/getOrderForInvoice.js';
+import bookings from './Router/Booking/bookings.js';
+import employees from './Router/Booking/employees.js';
+import switchUser from './Router/Admin/switchUser.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -247,6 +250,10 @@ app.use("/orders", getOrder);
 app.use("/user-order", getUserOrder);
 app.use("/single-order", getSingleOrder);
 app.use("/invoice", getOrderForInvoice);
+
+app.use("/bookings", bookings);
+app.use("/employees", employees);
+app.use("/switch-user", switchUser);
 
 app.use("/checkout", createPayment);
 app.use("/payment/verify", verifyPayment);

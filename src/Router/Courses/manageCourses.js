@@ -1,12 +1,14 @@
 import { Router } from "express";
 import Courses from "../../Modal/courses.modal.js";
 import { uploadCourseImage } from "../../../middleware/upload.js";
+import { authenticateToken } from "../../../middleware/authentication.js";
+import { allowRoles } from "../../../middleware/roleMiddleware.js";
 
 import fs from 'fs';
 
 const manageCourses = Router();
 
-manageCourses.put("/:id", uploadCourseImage, async (req, res) => {
+manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
     try {
         const courseId = req.params.id;
         const updates = req.body;
@@ -49,7 +51,7 @@ manageCourses.put("/:id", uploadCourseImage, async (req, res) => {
     }
 });
 
-manageCourses.delete("/:id", async (req, res) => {
+manageCourses.delete("/:id", authenticateToken, allowRoles("admin"), async (req, res) => {
     try {
         const courseId = req.params.id;
         const course = await Courses.findByPk(courseId);
