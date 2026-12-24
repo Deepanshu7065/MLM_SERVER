@@ -1,5 +1,5 @@
 import sequelize from "../DB/sequelize.js";
-import { Order, User, Payment, Courses, Booking, BookingEvent, BookingPhoto } from "../Modal/index.js";
+import { Order, User, Payment, Courses, Invoice, Booking, BookingEvent, BookingPhoto } from "../Modal/index.js";
 import { applyPaidRates } from "./rateService.js";
 
 export class BookingError extends Error {
@@ -50,6 +50,7 @@ export function readVisit(body) {
 const include = (detail) => [
     { model: User, as: "user", attributes: ["userId", "name", "email", "phone"] },
     { model: Payment, as: "payment", attributes: ["payment_method", "payment_id"] },
+    { model: Invoice, as: "invoice", attributes: ["invoice_no"] },
     { model: Courses, as: "ordered_courses", through: { attributes: [] } },
     {
         model: Booking,
@@ -113,9 +114,11 @@ function present(order, orderedServices, viewer) {
         ...shared,
         totalAmount: order.totalAmount,
         payment: order.payment,
+        invoice_no: order.invoice?.invoice_no ?? null,
         customer: { ...shared.customer, email: order.user?.email, phone: order.user?.phone },
         order: {
             orderId: order.orderId,
+            invoice_no: order.invoice?.invoice_no ?? null,
             created_at: order.created_at,
             status: order.status,
             totalAmount: order.totalAmount,

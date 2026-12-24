@@ -1,5 +1,6 @@
 import sequelize from "../DB/sequelize.js";
 import { CartItem, CartRate, Order, OrderCourses, Payment } from "../Modal/index.js";
+import { issueInvoices } from "./invoiceService.js";
 import { notifyBooking } from "./notificationService.js";
 import { processCommission } from "./commissionServices.js";
 
@@ -51,6 +52,7 @@ export async function completePayment(paymentId, cfPaymentId) {
     });
 
     if (isNew) {
+        await issueInvoices();
         notifyBooking("booked", order.orderId);
         try {
             await processCommission(order.userId, order.orderId, order.totalAmount);

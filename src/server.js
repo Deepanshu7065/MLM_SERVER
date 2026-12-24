@@ -57,6 +57,7 @@ import bookings from './Router/Booking/bookings.js';
 import employees from './Router/Booking/employees.js';
 import switchUser from './Router/Admin/switchUser.js';
 import notifications from './Router/Notification/notifications.js';
+import { issueInvoices } from './service/invoiceService.js';
 import { startNotificationRetries } from './service/notificationService.js';
 
 const app = express();
@@ -322,6 +323,7 @@ async function runBackgroundTasks(retryCount = 0) {
     }
 
     startNotificationRetries();
+    issueInvoices(); // for paid orders from before invoices had numbers
 
     // Seed admin user
     try {

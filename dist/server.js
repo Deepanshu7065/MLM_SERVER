@@ -374,25 +374,42 @@ var BookingPhoto = sequelize_default.define("booking_photos", {
   indexes: [{ fields: ["orderId"] }]
 });
 
-// src/Modal/Notification.modal.js
+// src/Modal/Invoice.modal.js
 import { DataTypes as DataTypes10 } from "sequelize";
+var Invoice = sequelize_default.define("invoices", {
+  orderId: { type: DataTypes10.INTEGER, primaryKey: true, autoIncrement: false },
+  invoice_no: { type: DataTypes10.STRING(16), allowNull: false, unique: true },
+  // GST allows 16 characters
+  financial_year: { type: DataTypes10.STRING(5), allowNull: false },
+  // "26-27"
+  serial: { type: DataTypes10.INTEGER, allowNull: false }
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: false,
+  tableName: "invoices",
+  indexes: [{ unique: true, fields: ["financial_year", "serial"] }]
+});
+
+// src/Modal/Notification.modal.js
+import { DataTypes as DataTypes11 } from "sequelize";
 var NOTIFICATION_EVENTS = ["booked", "completed", "cancelled", "test"];
 var Notification = sequelize_default.define("notifications", {
-  id: { type: DataTypes10.INTEGER, primaryKey: true, autoIncrement: true },
-  event: { type: DataTypes10.STRING(20), allowNull: false, validate: { isIn: [NOTIFICATION_EVENTS] } },
-  orderId: { type: DataTypes10.INTEGER, allowNull: false },
+  id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: true },
+  event: { type: DataTypes11.STRING(20), allowNull: false, validate: { isIn: [NOTIFICATION_EVENTS] } },
+  orderId: { type: DataTypes11.INTEGER, allowNull: false },
   // below zero for a test alert, which has no booking
-  phone: { type: DataTypes10.STRING(20), allowNull: false },
-  details: { type: DataTypes10.JSON, allowNull: false },
+  phone: { type: DataTypes11.STRING(20), allowNull: false },
+  details: { type: DataTypes11.JSON, allowNull: false },
   // title, booking, customer, services, amount, visit
   // off: WhatsApp was not set up. pending: waiting to be sent, or sent again.
-  status: { type: DataTypes10.STRING(10), allowNull: false, defaultValue: "pending" },
+  status: { type: DataTypes11.STRING(10), allowNull: false, defaultValue: "pending" },
   // pending | sending | sent | failed | off
-  attempts: { type: DataTypes10.INTEGER, allowNull: false, defaultValue: 0 },
-  error: DataTypes10.STRING(300),
-  message_id: DataTypes10.STRING(200),
-  sent_at: DataTypes10.DATE,
-  read_at: DataTypes10.DATE
+  attempts: { type: DataTypes11.INTEGER, allowNull: false, defaultValue: 0 },
+  error: DataTypes11.STRING(300),
+  message_id: DataTypes11.STRING(200),
+  sent_at: DataTypes11.DATE,
+  read_at: DataTypes11.DATE
 }, {
   timestamps: true,
   createdAt: "created_at",
@@ -403,19 +420,19 @@ var Notification = sequelize_default.define("notifications", {
 });
 
 // src/Modal/NotificationMessage.modal.js
-import { DataTypes as DataTypes11 } from "sequelize";
+import { DataTypes as DataTypes12 } from "sequelize";
 var NotificationMessage = sequelize_default.define("notification_messages", {
-  id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: true },
-  notificationId: { type: DataTypes11.INTEGER, allowNull: false },
-  phone: { type: DataTypes11.STRING(20), allowNull: false },
+  id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: true },
+  notificationId: { type: DataTypes12.INTEGER, allowNull: false },
+  phone: { type: DataTypes12.STRING(20), allowNull: false },
   // see service/notificationChannels.js
   // off: that channel was not set up. pending: waiting to be sent, or sent again.
-  status: { type: DataTypes11.STRING(10), allowNull: false, defaultValue: "pending" },
+  status: { type: DataTypes12.STRING(10), allowNull: false, defaultValue: "pending" },
   // pending | sending | sent | failed | off
-  attempts: { type: DataTypes11.INTEGER, allowNull: false, defaultValue: 0 },
-  error: DataTypes11.STRING(300),
-  message_id: DataTypes11.STRING(200),
-  sent_at: DataTypes11.DATE
+  attempts: { type: DataTypes12.INTEGER, allowNull: false, defaultValue: 0 },
+  error: DataTypes12.STRING(300),
+  message_id: DataTypes12.STRING(200),
+  sent_at: DataTypes12.DATE
 }, {
   timestamps: true,
   createdAt: "created_at",
@@ -425,14 +442,14 @@ var NotificationMessage = sequelize_default.define("notification_messages", {
 });
 
 // src/Modal/AdminPushSubscription.modal.js
-import { DataTypes as DataTypes12 } from "sequelize";
+import { DataTypes as DataTypes13 } from "sequelize";
 var AdminPushSubscription = sequelize_default.define("admin_push_subscriptions", {
-  id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: true },
-  user_id: { type: DataTypes12.INTEGER, allowNull: false },
+  id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: true },
+  user_id: { type: DataTypes13.INTEGER, allowNull: false },
   // Users.id
-  endpoint: { type: DataTypes12.STRING(1e3), allowNull: false },
-  p256dh: { type: DataTypes12.STRING(200), allowNull: false },
-  auth: { type: DataTypes12.STRING(100), allowNull: false }
+  endpoint: { type: DataTypes13.STRING(1e3), allowNull: false },
+  p256dh: { type: DataTypes13.STRING(200), allowNull: false },
+  auth: { type: DataTypes13.STRING(100), allowNull: false }
 }, {
   timestamps: true,
   createdAt: "created_at",
@@ -442,29 +459,29 @@ var AdminPushSubscription = sequelize_default.define("admin_push_subscriptions",
 });
 
 // src/Modal/Rate.modal.js
-import { DataTypes as DataTypes13 } from "sequelize";
+import { DataTypes as DataTypes14 } from "sequelize";
 var ServiceRate = sequelize_default.define("service_rates", {
-  id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: true },
-  course_id: { type: DataTypes13.INTEGER, allowNull: false },
-  label: { type: DataTypes13.STRING(60), allowNull: false },
-  price: { type: DataTypes13.INTEGER, allowNull: false },
+  id: { type: DataTypes14.INTEGER, primaryKey: true, autoIncrement: true },
+  course_id: { type: DataTypes14.INTEGER, allowNull: false },
+  label: { type: DataTypes14.STRING(60), allowNull: false },
+  price: { type: DataTypes14.INTEGER, allowNull: false },
   // rupees, including GST
-  position: { type: DataTypes13.INTEGER, allowNull: false, defaultValue: 0 }
+  position: { type: DataTypes14.INTEGER, allowNull: false, defaultValue: 0 }
 }, {
   timestamps: false,
   tableName: "service_rates",
   indexes: [{ fields: ["course_id"] }]
 });
 var CartRate = sequelize_default.define("cart_rates", {
-  userId: { type: DataTypes13.STRING, primaryKey: true, field: "userId" },
-  course_id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: false },
-  rate_id: { type: DataTypes13.INTEGER, allowNull: false }
+  userId: { type: DataTypes14.STRING, primaryKey: true, field: "userId" },
+  course_id: { type: DataTypes14.INTEGER, primaryKey: true, autoIncrement: false },
+  rate_id: { type: DataTypes14.INTEGER, allowNull: false }
 }, { timestamps: false, tableName: "cart_rates" });
 var PaymentRate = sequelize_default.define("payment_rates", {
-  payment_id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: false },
-  course_id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: false },
-  label: DataTypes13.STRING(60),
-  price: { type: DataTypes13.INTEGER, allowNull: false }
+  payment_id: { type: DataTypes14.INTEGER, primaryKey: true, autoIncrement: false },
+  course_id: { type: DataTypes14.INTEGER, primaryKey: true, autoIncrement: false },
+  label: DataTypes14.STRING(60),
+  price: { type: DataTypes14.INTEGER, allowNull: false }
 }, { timestamps: false, tableName: "payment_rates" });
 
 // src/Modal/index.js
@@ -541,6 +558,7 @@ Commission_modal_default.belongsTo(order_default, {
   constraints: false
   // ✅ Yahi fix hai
 });
+order_default.hasOne(Invoice, { foreignKey: "orderId", as: "invoice", constraints: false });
 order_default.hasOne(Booking, { foreignKey: "orderId", as: "booking", constraints: false });
 Booking.belongsTo(User_modal_default, { foreignKey: "employeeUserId", targetKey: "userId", as: "employee", constraints: false });
 Booking.hasMany(BookingEvent, { foreignKey: "orderId", as: "events", constraints: false });
@@ -1582,15 +1600,15 @@ var cart_default = cartRouter;
 import { Router as Router16 } from "express";
 
 // src/Modal/UserCourse.modal.js
-import { DataTypes as DataTypes14 } from "sequelize";
+import { DataTypes as DataTypes15 } from "sequelize";
 var UserCourse = sequelize_default.define("user_courses", {
   id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   user_id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     allowNull: false,
     references: {
       model: "Users",
@@ -1598,11 +1616,11 @@ var UserCourse = sequelize_default.define("user_courses", {
     }
   },
   course_id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     allowNull: false
   },
   payment_id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     allowNull: false
   }
 }, {
@@ -1700,6 +1718,41 @@ var deleteCart_default = deleteCart;
 
 // src/Router/Order/createOrder.js
 import { Router as Router19 } from "express";
+
+// src/service/invoiceService.js
+import { QueryTypes } from "sequelize";
+var LOCK = 20260401;
+var financialYear = (date) => {
+  const [year, month] = new Date(date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).split("-").map(Number);
+  const start = month >= 4 ? year : year - 1;
+  return [start, start + 1].map((y) => String(y).slice(-2)).join("-");
+};
+async function issueInvoices() {
+  try {
+    await sequelize_default.transaction(async (transaction) => {
+      await sequelize_default.query(`SELECT pg_advisory_xact_lock(${LOCK})`, { transaction });
+      const orders = await sequelize_default.query(
+        `SELECT o."orderId", o.created_at FROM orders o
+                 LEFT JOIN invoices i ON i."orderId" = o."orderId"
+                 WHERE o.status = 'completed' AND i."orderId" IS NULL ORDER BY o."orderId"`,
+        { transaction, type: QueryTypes.SELECT }
+      );
+      const last = {};
+      const rows = [];
+      for (const order of orders) {
+        const year = financialYear(order.created_at);
+        last[year] ??= await Invoice.max("serial", { where: { financial_year: year }, transaction }) || 0;
+        const serial = ++last[year];
+        rows.push({ orderId: order.orderId, financial_year: year, serial, invoice_no: `DM/${year}/${String(serial).padStart(4, "0")}` });
+      }
+      if (rows.length) await Invoice.bulkCreate(rows, { transaction });
+    });
+  } catch (err) {
+    console.error("Invoice number error:", err.message);
+  }
+}
+
+// src/Router/Order/createOrder.js
 var createOrder = Router19();
 createOrder.post("/", authenticateToken, async (req, res) => {
   try {
@@ -1721,6 +1774,7 @@ createOrder.post("/", authenticateToken, async (req, res) => {
         status: "completed",
         payment_id: payment_db_id
       });
+      await issueInvoices();
     }
     const finalOrderData = await order_default.findOne({
       where: { orderId: order.orderId },
@@ -2312,6 +2366,7 @@ changePaymentStatus.patch(
         order.status = orderStatus;
         await order.save();
       }
+      if (orderStatus === "completed") await issueInvoices();
       if (previousStatus === "SUCCESS" && orderStatus === "cancelled") {
         notifyBooking("cancelled", order.orderId, "admin");
       }
@@ -2566,23 +2621,23 @@ var adminWallet_default = adminWalletRouter;
 import { Router as Router29 } from "express";
 
 // src/Modal/Contact.modal.js
-import { DataTypes as DataTypes15 } from "sequelize";
+import { DataTypes as DataTypes16 } from "sequelize";
 var Contact = sequelize_default.define("contacts", {
   ticket_id: {
-    type: DataTypes15.INTEGER,
+    type: DataTypes16.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes15.STRING,
+    type: DataTypes16.STRING,
     allowNull: false
   },
   subject: {
-    type: DataTypes15.STRING,
+    type: DataTypes16.STRING,
     allowNull: false
   },
   status: {
-    type: DataTypes15.ENUM("open", "closed"),
+    type: DataTypes16.ENUM("open", "closed"),
     defaultValue: "open"
   }
 }, {
@@ -2631,23 +2686,23 @@ var updateTicket_default = updateTicketStatus;
 import { Router as Router31 } from "express";
 
 // src/Modal/TicketMessage.modal.js
-import { DataTypes as DataTypes16 } from "sequelize";
+import { DataTypes as DataTypes17 } from "sequelize";
 var TicketMessage = sequelize_default.define("ticket_messages", {
   id: {
-    type: DataTypes16.INTEGER,
+    type: DataTypes17.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   ticket_id: {
-    type: DataTypes16.INTEGER,
+    type: DataTypes17.INTEGER,
     allowNull: false
   },
   senderId: {
-    type: DataTypes16.STRING,
+    type: DataTypes17.STRING,
     allowNull: false
   },
   message: {
-    type: DataTypes16.TEXT,
+    type: DataTypes17.TEXT,
     allowNull: false
   }
 }, {
@@ -2794,6 +2849,7 @@ async function completePayment(paymentId, cfPaymentId) {
     return { order: created, isNew: true };
   });
   if (isNew) {
+    await issueInvoices();
     notifyBooking("booked", order.orderId);
     try {
       await processCommission(order.userId, order.orderId, order.totalAmount);
@@ -2884,32 +2940,32 @@ var webhookPayment_default = webhookPayment;
 import { Router as Router37 } from "express";
 
 // src/Modal/Withdraw.modal.js
-import { DataTypes as DataTypes17 } from "sequelize";
+import { DataTypes as DataTypes18 } from "sequelize";
 var Withdrawal = sequelize_default.define("withdrawals", {
   id: {
-    type: DataTypes17.INTEGER,
+    type: DataTypes18.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes17.STRING,
+    type: DataTypes18.STRING,
     allowNull: false
   },
   amount: {
-    type: DataTypes17.DECIMAL(10, 2),
+    type: DataTypes18.DECIMAL(10, 2),
     allowNull: false
   },
   status: {
-    type: DataTypes17.ENUM("PENDING", "SUCCESS", "REJECTED"),
+    type: DataTypes18.ENUM("PENDING", "SUCCESS", "REJECTED"),
     defaultValue: "PENDING"
   },
   transactionId: {
-    type: DataTypes17.STRING,
+    type: DataTypes18.STRING,
     // Admin jab payment karega tab fill karega
     allowNull: true
   },
   remarks: {
-    type: DataTypes17.STRING,
+    type: DataTypes18.STRING,
     allowNull: true
   }
 }, {
@@ -3126,6 +3182,11 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
     if (!isAdmin && order.userId !== req.user.userId) {
       return res.status(403).json({ success: false, message: "Unauthorized" });
     }
+    let invoice = await Invoice.findByPk(order.orderId);
+    if (!invoice && order.status === "completed") {
+      await issueInvoices();
+      invoice = await Invoice.findByPk(order.orderId);
+    }
     const [{ ordered_courses }] = await ordersWithPaidRates([order]);
     const totalAmount = Number(order.totalAmount ?? 0);
     const GST_RATE = 0.18;
@@ -3135,6 +3196,7 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
       success: true,
       data: {
         orderId: order.orderId,
+        invoice_no: invoice?.invoice_no ?? null,
         created_at: order.created_at ?? order.createdAt,
         status: order.payment?.status ?? "paid",
         user: {
@@ -3235,6 +3297,7 @@ function readVisit(body) {
 var include = (detail) => [
   { model: User_modal_default, as: "user", attributes: ["userId", "name", "email", "phone"] },
   { model: Payment_modal_default, as: "payment", attributes: ["payment_method", "payment_id"] },
+  { model: Invoice, as: "invoice", attributes: ["invoice_no"] },
   { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } },
   {
     model: Booking,
@@ -3288,9 +3351,11 @@ function present(order, orderedServices, viewer) {
     ...shared,
     totalAmount: order.totalAmount,
     payment: order.payment,
+    invoice_no: order.invoice?.invoice_no ?? null,
     customer: { ...shared.customer, email: order.user?.email, phone: order.user?.phone },
     order: {
       orderId: order.orderId,
+      invoice_no: order.invoice?.invoice_no ?? null,
       created_at: order.created_at,
       status: order.status,
       totalAmount: order.totalAmount,
@@ -3846,6 +3911,7 @@ async function runBackgroundTasks(retryCount = 0) {
       console.error("\u26A0\uFE0F  Model sync warning:", syncErr.message);
     }
     startNotificationRetries();
+    issueInvoices();
     try {
       await seedAdmin();
     } catch (_) {

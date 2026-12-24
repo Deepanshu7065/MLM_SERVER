@@ -8,6 +8,7 @@ import User from "./User.modal.js";
 import Wallet from "./Wallet.modal.js";
 import Commission from "./Commission.modal.js";
 import { Booking, BookingEvent, BookingPhoto } from "./Booking.modal.js";
+import { Invoice } from "./Invoice.modal.js";
 import { Notification } from "./Notification.modal.js";
 import { NotificationMessage } from "./NotificationMessage.modal.js";
 import { AdminPushSubscription } from "./AdminPushSubscription.modal.js";
@@ -92,6 +93,7 @@ Commission.belongsTo(Order, {
 });
 
 // ---- Bookings: the visit and work done for a paid order ----
+Order.hasOne(Invoice, { foreignKey: "orderId", as: "invoice", constraints: false });
 Order.hasOne(Booking, { foreignKey: "orderId", as: "booking", constraints: false });
 Booking.belongsTo(User, { foreignKey: "employeeUserId", targetKey: "userId", as: "employee", constraints: false });
 Booking.hasMany(BookingEvent, { foreignKey: "orderId", as: "events", constraints: false });
@@ -106,6 +108,6 @@ AdminPushSubscription.belongsTo(User, { foreignKey: "user_id", as: "user", const
 
 export {
     User, Courses, Payment, Order, OrderCourses, CartItem, Wallet, Commission,
-    Booking, BookingEvent, BookingPhoto,
+    Booking, BookingEvent, BookingPhoto, Invoice,
     ServiceRate, CartRate, PaymentRate, Notification, NotificationMessage, AdminPushSubscription,
 };

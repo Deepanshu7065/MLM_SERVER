@@ -8,6 +8,7 @@ import Commission from "../../Modal/Commission.modal.js"; // ✅ MISSING IMPORT 
 import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { allowRoles } from "../../../middleware/roleMiddleware.js";
+import { issueInvoices } from "../../service/invoiceService.js";
 import { notifyBooking } from "../../service/notificationService.js";
 import { processCommission } from "../../service/commissionServices.js";
 
@@ -63,6 +64,8 @@ changePaymentStatus.patch(
         order.status = orderStatus;
         await order.save();
       }
+
+      if (orderStatus === "completed") await issueInvoices();
 
       if (previousStatus === "SUCCESS" && orderStatus === "cancelled") {
         notifyBooking("cancelled", order.orderId, "admin");

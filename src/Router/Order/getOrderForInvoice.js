@@ -3,6 +3,8 @@ import Order from "../../Modal/order.js";
 import Payment from "../../Modal/Payment.modal.js";
 import User from "../../Modal/User.modal.js";
 import Courses from "../../Modal/courses.modal.js";
+import { Invoice } from "../../Modal/Invoice.modal.js";
+import { issueInvoices } from "../../service/invoiceService.js";
 import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
@@ -46,6 +48,13 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
             return res.status(403).json({ success: false, message: "Unauthorized" });
         }
 
+        // Normally made with the payment. This covers a paid order that was missed then.
+        let invoice = await Invoice.findByPk(order.orderId);
+        if (!invoice && order.status === "completed") {
+            await issueInvoices();
+            invoice = await Invoice.findByPk(order.orderId);
+        }
+
         const [{ ordered_courses }] = await ordersWithPaidRates([order]);
         const totalAmount = Number(order.totalAmount ?? 0);
         const GST_RATE = 0.18;
@@ -56,6 +65,7 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
             success: true,
             data: {
                 orderId: order.orderId,
+                invoice_no: invoice?.invoice_no ?? null,
                 created_at: order.created_at ?? order.createdAt,
                 status: order.payment?.status ?? "paid",
                 user: {
