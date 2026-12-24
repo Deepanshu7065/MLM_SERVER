@@ -1,7 +1,9 @@
 import { Router } from "express";
+import { Op } from "sequelize";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { allowRoles } from "../../../middleware/roleMiddleware.js";
 import { Notification, NotificationMessage } from "../../Modal/index.js";
+import { NOTIFICATION_EVENTS } from "../../Modal/Notification.modal.js";
 import { BookingError } from "../../service/bookingService.js";
 import { overallStatus, resend } from "../../service/notificationService.js";
 import { anyChannelReady, channelStatus, recipientLabel, recipientReady } from "../../service/notificationChannels.js";
@@ -20,18 +22,31 @@ notifications.get("/vapid-public-key", (_req, res) => {
 notifications.use(authenticateToken, allowRoles("admin"));
 notifications.use(push);
 
-notifications.get("/", handle(async (_req, res) => {
-    const [list, unread] = await Promise.all([
+const PAGE_SIZE = 30;
+const isId = (value) => /^\d{1,9}$/.test(value);
+
+// GET /notifications?show=new|booked|cancelled|completed&before=<id of the last one already shown>
+notifications.get("/", handle(async (req, res) => {
+    const { show, before } = req.query;
+    const where = {};
+    if (show === "new") where.read_at = null;
+    else if (NOTIFICATION_EVENTS.includes(show)) where.event = show;
+    if (isId(before)) where.id = { [Op.lt]: Number(before) };
+
+    const [found, unread] = await Promise.all([
         Notification.findAll({
+            where,
             attributes: ["id", "event", "orderId", "details", "read_at", "created_at"],
             include: [{ model: NotificationMessage, as: "messages", attributes: ["id", "phone", "status", "error"] }],
             order: [["id", "DESC"], [{ model: NotificationMessage, as: "messages" }, "id", "ASC"]],
-            limit: 100,
+            limit: PAGE_SIZE + 1, // one extra tells whether there are older ones
         }),
         Notification.count({ where: { read_at: null } }),
     ]);
+    const list = found.slice(0, PAGE_SIZE);
     res.json({
         success: true,
+        more: found.length > PAGE_SIZE,
         notifications: list.map((n) => ({
             ...n.toJSON(),
             status: overallStatus(n.messages),
@@ -45,14 +60,17 @@ notifications.get("/", handle(async (_req, res) => {
     });
 }));
 
-notifications.post("/read", handle(async (_req, res) => {
-    await Notification.update({ read_at: new Date() }, { where: { read_at: null } });
+// Marks one booking's notifications as read, or all of them when no booking is given.
+notifications.post("/read", handle(async (req, res) => {
+    const orderId = req.body?.orderId;
+    if (orderId !== undefined && !isId(orderId)) throw new BookingError(400, "Booking not found");
+    await Notification.update({ read_at: new Date() }, { where: { read_at: null, ...(orderId !== undefined && { orderId: Number(orderId) }) } });
     res.json({ success: true });
 }));
 
 notifications.post("/:id/send", handle(async (req, res) => {
     if (!anyChannelReady()) throw new BookingError(409, "No message channel is set up on the server yet");
-    const messages = /^\d{1,9}$/.test(req.params.id) ? await resend(Number(req.params.id)) : null;
+    const messages = isId(req.params.id) ? await resend(Number(req.params.id)) : null;
     if (!messages) throw new BookingError(409, "This message was already sent");
     if (!messages.length) throw new BookingError(409, "No one is set up to get this message yet");
     const unsent = messages.filter((m) => m.status !== "sent");
