@@ -376,11 +376,12 @@ var BookingPhoto = sequelize_default.define("booking_photos", {
 
 // src/Modal/Notification.modal.js
 import { DataTypes as DataTypes10 } from "sequelize";
-var NOTIFICATION_EVENTS = ["booked", "completed", "cancelled"];
+var NOTIFICATION_EVENTS = ["booked", "completed", "cancelled", "test"];
 var Notification = sequelize_default.define("notifications", {
   id: { type: DataTypes10.INTEGER, primaryKey: true, autoIncrement: true },
   event: { type: DataTypes10.STRING(20), allowNull: false, validate: { isIn: [NOTIFICATION_EVENTS] } },
   orderId: { type: DataTypes10.INTEGER, allowNull: false },
+  // below zero for a test alert, which has no booking
   phone: { type: DataTypes10.STRING(20), allowNull: false },
   details: { type: DataTypes10.JSON, allowNull: false },
   // title, booking, customer, services, amount, visit
@@ -3553,19 +3554,26 @@ push.post("/test", handle(async (req, res) => {
   const endpoint = String(req.body?.endpoint ?? "");
   const mine = await AdminPushSubscription.findOne({ where: { endpoint, user_id: req.user.id } });
   if (!mine) throw new BookingError(404, "Turn on alerts in this browser first");
+  const details = {
+    title: "[TEST] New booking",
+    booking: "#TEST",
+    customer: "Test Customer",
+    services: "Full Home Deep Cleaning (2 BHK)",
+    amount: "Rs 0",
+    visit: "Not scheduled yet"
+  };
   try {
-    await sendPush(mine.id, {
-      title: "[TEST] New booking",
-      booking: "#TEST",
-      customer: "Test Customer",
-      services: "Full Home Deep Cleaning (2 BHK)",
-      amount: "Rs 0",
-      visit: "Not scheduled yet"
-    });
+    await sendPush(mine.id, details);
   } catch (err) {
     if (err instanceof PushGone) throw new BookingError(410, "This browser's subscription has ended. Turn alerts off and on again.");
     throw new BookingError(502, err.message);
   }
+  const orderId = -Math.floor(Date.now() / 1e3);
+  const [row, isNew] = await Notification.findOrCreate({
+    where: { orderId, event: "test" },
+    defaults: { phone: "-", details, status: "sent", read_at: /* @__PURE__ */ new Date() }
+  });
+  if (isNew) await NotificationMessage.create({ notificationId: row.id, phone: `push:${mine.id}`, status: "sent", attempts: 1, sent_at: /* @__PURE__ */ new Date() });
   res.json({ success: true });
 }));
 var pushRoutes_default = push;

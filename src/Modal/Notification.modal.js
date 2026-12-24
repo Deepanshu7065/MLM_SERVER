@@ -1,7 +1,7 @@
 import { DataTypes } from "sequelize";
 import sequelize from "../DB/sequelize.js";
 
-export const NOTIFICATION_EVENTS = ["booked", "completed", "cancelled"];
+export const NOTIFICATION_EVENTS = ["booked", "completed", "cancelled", "test"];
 
 /**
  * One booking event for the owner, listed on the admin Notifications page.
@@ -11,7 +11,7 @@ export const NOTIFICATION_EVENTS = ["booked", "completed", "cancelled"];
 export const Notification = sequelize.define("notifications", {
     id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
     event: { type: DataTypes.STRING(20), allowNull: false, validate: { isIn: [NOTIFICATION_EVENTS] } },
-    orderId: { type: DataTypes.INTEGER, allowNull: false },
+    orderId: { type: DataTypes.INTEGER, allowNull: false }, // below zero for a test alert, which has no booking
     phone: { type: DataTypes.STRING(20), allowNull: false },
     details: { type: DataTypes.JSON, allowNull: false }, // title, booking, customer, services, amount, visit
     // off: WhatsApp was not set up. pending: waiting to be sent, or sent again.
