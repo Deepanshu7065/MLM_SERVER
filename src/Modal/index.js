@@ -9,6 +9,7 @@ import Wallet from "./Wallet.modal.js";
 import Commission from "./Commission.modal.js";
 import { Booking, BookingEvent, BookingPhoto } from "./Booking.modal.js";
 import { Notification } from "./Notification.modal.js";
+import { NotificationMessage } from "./NotificationMessage.modal.js";
 import { CartRate, PaymentRate, ServiceRate } from "./Rate.modal.js";
 
 // ---- Existing associations (unchanged) ----
@@ -97,8 +98,11 @@ Booking.hasMany(BookingPhoto, { foreignKey: "orderId", as: "photos", constraints
 
 Courses.hasMany(ServiceRate, { foreignKey: "course_id", as: "rates", constraints: false });
 
+Notification.hasMany(NotificationMessage, { foreignKey: "notificationId", as: "messages", constraints: false });
+NotificationMessage.belongsTo(Notification, { foreignKey: "notificationId", as: "notification", constraints: false });
+
 export {
     User, Courses, Payment, Order, OrderCourses, CartItem, Wallet, Commission,
     Booking, BookingEvent, BookingPhoto,
-    ServiceRate, CartRate, PaymentRate, Notification,
+    ServiceRate, CartRate, PaymentRate, Notification, NotificationMessage,
 };

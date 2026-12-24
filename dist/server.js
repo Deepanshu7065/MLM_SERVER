@@ -401,30 +401,51 @@ var Notification = sequelize_default.define("notifications", {
   indexes: [{ unique: true, fields: ["orderId", "event"] }, { fields: ["status"] }]
 });
 
-// src/Modal/Rate.modal.js
+// src/Modal/NotificationMessage.modal.js
 import { DataTypes as DataTypes11 } from "sequelize";
-var ServiceRate = sequelize_default.define("service_rates", {
+var NotificationMessage = sequelize_default.define("notification_messages", {
   id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: true },
-  course_id: { type: DataTypes11.INTEGER, allowNull: false },
-  label: { type: DataTypes11.STRING(60), allowNull: false },
-  price: { type: DataTypes11.INTEGER, allowNull: false },
+  notificationId: { type: DataTypes11.INTEGER, allowNull: false },
+  phone: { type: DataTypes11.STRING(20), allowNull: false },
+  // off: WhatsApp was not set up. pending: waiting to be sent, or sent again.
+  status: { type: DataTypes11.STRING(10), allowNull: false, defaultValue: "pending" },
+  // pending | sending | sent | failed | off
+  attempts: { type: DataTypes11.INTEGER, allowNull: false, defaultValue: 0 },
+  error: DataTypes11.STRING(300),
+  message_id: DataTypes11.STRING(200),
+  sent_at: DataTypes11.DATE
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: "updated_at",
+  tableName: "notification_messages",
+  indexes: [{ unique: true, fields: ["notificationId", "phone"] }, { fields: ["status"] }]
+});
+
+// src/Modal/Rate.modal.js
+import { DataTypes as DataTypes12 } from "sequelize";
+var ServiceRate = sequelize_default.define("service_rates", {
+  id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: true },
+  course_id: { type: DataTypes12.INTEGER, allowNull: false },
+  label: { type: DataTypes12.STRING(60), allowNull: false },
+  price: { type: DataTypes12.INTEGER, allowNull: false },
   // rupees, including GST
-  position: { type: DataTypes11.INTEGER, allowNull: false, defaultValue: 0 }
+  position: { type: DataTypes12.INTEGER, allowNull: false, defaultValue: 0 }
 }, {
   timestamps: false,
   tableName: "service_rates",
   indexes: [{ fields: ["course_id"] }]
 });
 var CartRate = sequelize_default.define("cart_rates", {
-  userId: { type: DataTypes11.STRING, primaryKey: true, field: "userId" },
-  course_id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: false },
-  rate_id: { type: DataTypes11.INTEGER, allowNull: false }
+  userId: { type: DataTypes12.STRING, primaryKey: true, field: "userId" },
+  course_id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: false },
+  rate_id: { type: DataTypes12.INTEGER, allowNull: false }
 }, { timestamps: false, tableName: "cart_rates" });
 var PaymentRate = sequelize_default.define("payment_rates", {
-  payment_id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: false },
-  course_id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: false },
-  label: DataTypes11.STRING(60),
-  price: { type: DataTypes11.INTEGER, allowNull: false }
+  payment_id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: false },
+  course_id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: false },
+  label: DataTypes12.STRING(60),
+  price: { type: DataTypes12.INTEGER, allowNull: false }
 }, { timestamps: false, tableName: "payment_rates" });
 
 // src/Modal/index.js
@@ -506,6 +527,8 @@ Booking.belongsTo(User_modal_default, { foreignKey: "employeeUserId", targetKey:
 Booking.hasMany(BookingEvent, { foreignKey: "orderId", as: "events", constraints: false });
 Booking.hasMany(BookingPhoto, { foreignKey: "orderId", as: "photos", constraints: false });
 courses_modal_default.hasMany(ServiceRate, { foreignKey: "course_id", as: "rates", constraints: false });
+Notification.hasMany(NotificationMessage, { foreignKey: "notificationId", as: "messages", constraints: false });
+NotificationMessage.belongsTo(Notification, { foreignKey: "notificationId", as: "notification", constraints: false });
 
 // utils/seedAdmin.js
 import bcrypt from "bcryptjs";
@@ -928,8 +951,7 @@ var authenticateToken = async (req, res, next) => {
         return res.status(403).json({ error: "Token invalid or expired" });
       }
       if (req.method !== "GET") {
-        const message = "View only. Go back to your admin account to make changes.";
-        return res.status(409).json({ success: false, viewOnly: true, message, error: message });
+        console.log(`Admin ${decoded.viewedBy} as ${user2.userId}: ${req.method} ${req.originalUrl}`);
       }
     }
     req.user = {
@@ -1540,15 +1562,15 @@ var cart_default = cartRouter;
 import { Router as Router16 } from "express";
 
 // src/Modal/UserCourse.modal.js
-import { DataTypes as DataTypes12 } from "sequelize";
+import { DataTypes as DataTypes13 } from "sequelize";
 var UserCourse = sequelize_default.define("user_courses", {
   id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes13.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   user_id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes13.INTEGER,
     allowNull: false,
     references: {
       model: "Users",
@@ -1556,11 +1578,11 @@ var UserCourse = sequelize_default.define("user_courses", {
     }
   },
   course_id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes13.INTEGER,
     allowNull: false
   },
   payment_id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes13.INTEGER,
     allowNull: false
   }
 }, {
@@ -1816,7 +1838,7 @@ import { Router as Router24 } from "express";
 var allUser = Router24();
 allUser.get("/", authenticateToken, allowRoles("admin"), async (req, res) => {
   try {
-    const users2 = await User_modal_default.findAll();
+    const users2 = await User_modal_default.findAll({ attributes: { exclude: ["password"] } });
     res.status(200).json({ users: users2 });
   } catch (error) {
     console.error("\u274C User fetch error:", error);
@@ -1832,7 +1854,10 @@ import { Router as Router25 } from "express";
 import { Op as Op3 } from "sequelize";
 
 // src/service/whatsapp.js
-var notifyPhone = () => (process.env.NOTIFY_PHONE || "918285863367").replace(/\D/g, "");
+var notifyPhones = () => {
+  const phones = (process.env.NOTIFY_PHONE || "918285863367,917065867460").split(",").map((p) => p.replace(/\D/g, ""));
+  return [...new Set(phones.filter(Boolean))];
+};
 var whatsappReady = () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
 var oneLine = (value) => String(value || "-").replace(/\s+/g, " ").trim().slice(0, 200);
 async function sendBookingUpdate(phone, d) {
@@ -1896,26 +1921,36 @@ async function notifyBooking(event, orderId, by) {
       amount: `Rs ${Number(order.totalAmount).toLocaleString("en-IN")}`,
       visit: visitText(order.booking)
     };
-    const [row, isNew] = await Notification.findOrCreate({
-      where: { orderId: order.orderId, event },
-      defaults: { phone: notifyPhone(), details, status: whatsappReady() ? "pending" : "off" }
+    const phones = notifyPhones();
+    const status2 = whatsappReady() ? "pending" : "off";
+    const created = await sequelize_default.transaction(async (transaction) => {
+      const [row, isNew] = await Notification.findOrCreate({
+        where: { orderId: order.orderId, event },
+        defaults: { phone: phones[0], details, status: status2 },
+        transaction
+      });
+      if (!isNew) return [];
+      return NotificationMessage.bulkCreate(
+        phones.map((to) => ({ notificationId: row.id, phone: to, status: status2 })),
+        { transaction }
+      );
     });
-    if (isNew) await deliver(row.id);
+    await Promise.all(created.map((message) => deliver(message.id)));
   } catch (err) {
     console.error("Notification error:", err.message);
   }
 }
 async function deliver(id) {
   if (!whatsappReady()) return;
-  const [claimed] = await Notification.update({ status: "sending" }, { where: { id, status: "pending" } });
+  const [claimed] = await NotificationMessage.update({ status: "sending" }, { where: { id, status: "pending" } });
   if (!claimed) return;
-  const row = await Notification.findByPk(id);
+  const row = await NotificationMessage.findByPk(id, { include: [{ model: Notification, as: "notification" }] });
   const attempts = row.attempts + 1;
   try {
-    const message_id = await sendBookingUpdate(row.phone, row.details);
+    const message_id = await sendBookingUpdate(row.phone, row.notification.details);
     await row.update({ status: "sent", attempts, message_id, sent_at: /* @__PURE__ */ new Date(), error: null });
   } catch (err) {
-    console.error(`WhatsApp message for booking #${row.orderId} failed:`, err.message);
+    console.error(`WhatsApp message for booking #${row.notification.orderId} failed:`, err.message);
     await row.update({
       status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
       attempts,
@@ -1923,24 +1958,39 @@ async function deliver(id) {
     });
   }
 }
-async function resend(id) {
-  const [changed] = await Notification.update(
-    { status: "pending", attempts: 0, error: null, phone: notifyPhone() },
-    { where: { id, status: ["failed", "off", "pending"] } }
-  );
-  if (!changed) return null;
-  await deliver(id);
-  return Notification.findByPk(id);
+function overallStatus(messages) {
+  return ["failed", "off", "pending", "sending"].find((s) => messages.some((m) => m.status === s)) ?? "sent";
+}
+async function resend(notificationId) {
+  if (!await Notification.count({ where: { id: notificationId } })) return null;
+  const waiting = { notificationId, status: ["failed", "off", "pending"] };
+  if (!await NotificationMessage.count({ where: waiting })) return null;
+  const phones = notifyPhones();
+  await NotificationMessage.destroy({ where: { ...waiting, phone: { [Op3.notIn]: phones } } });
+  await NotificationMessage.bulkCreate(phones.map((phone) => ({ notificationId, phone })), { ignoreDuplicates: true });
+  await NotificationMessage.update({ status: "pending", attempts: 0, error: null }, { where: waiting });
+  const rows = await NotificationMessage.findAll({ where: { notificationId, status: "pending" }, attributes: ["id"] });
+  await Promise.all(rows.map((row) => deliver(row.id)));
+  return NotificationMessage.findAll({ where: { notificationId }, order: [["id", "ASC"]] });
+}
+async function addMissingMessages() {
+  await sequelize_default.query(`
+        INSERT INTO notification_messages ("notificationId", phone, status, attempts, error, message_id, sent_at, created_at, updated_at)
+        SELECT n.id, n.phone, n.status, n.attempts, n.error, n.message_id, n.sent_at, n.created_at, n.updated_at
+        FROM notifications n
+        WHERE NOT EXISTS (SELECT 1 FROM notification_messages m WHERE m."notificationId" = n.id)
+        ON CONFLICT DO NOTHING`);
 }
 function startNotificationRetries() {
+  addMissingMessages().catch((err) => console.error("Notification upgrade error:", err.message));
   const run = async () => {
     if (!whatsappReady()) return;
     try {
-      await Notification.update(
+      await NotificationMessage.update(
         { status: "pending" },
         { where: { status: "sending", updated_at: { [Op3.lt]: new Date(Date.now() - 5 * 6e4) } } }
       );
-      const waiting = await Notification.findAll({ where: { status: "pending" }, attributes: ["id"], order: [["id", "ASC"]], limit: 20 });
+      const waiting = await NotificationMessage.findAll({ where: { status: "pending" }, attributes: ["id"], order: [["id", "ASC"]], limit: 20 });
       for (const { id } of waiting) await deliver(id);
     } catch (err) {
       console.error("Notification retry error:", err.message);
@@ -2329,23 +2379,23 @@ var adminWallet_default = adminWalletRouter;
 import { Router as Router29 } from "express";
 
 // src/Modal/Contact.modal.js
-import { DataTypes as DataTypes13 } from "sequelize";
+import { DataTypes as DataTypes14 } from "sequelize";
 var Contact = sequelize_default.define("contacts", {
   ticket_id: {
-    type: DataTypes13.INTEGER,
+    type: DataTypes14.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes13.STRING,
+    type: DataTypes14.STRING,
     allowNull: false
   },
   subject: {
-    type: DataTypes13.STRING,
+    type: DataTypes14.STRING,
     allowNull: false
   },
   status: {
-    type: DataTypes13.ENUM("open", "closed"),
+    type: DataTypes14.ENUM("open", "closed"),
     defaultValue: "open"
   }
 }, {
@@ -2394,23 +2444,23 @@ var updateTicket_default = updateTicketStatus;
 import { Router as Router31 } from "express";
 
 // src/Modal/TicketMessage.modal.js
-import { DataTypes as DataTypes14 } from "sequelize";
+import { DataTypes as DataTypes15 } from "sequelize";
 var TicketMessage = sequelize_default.define("ticket_messages", {
   id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   ticket_id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     allowNull: false
   },
   senderId: {
-    type: DataTypes14.STRING,
+    type: DataTypes15.STRING,
     allowNull: false
   },
   message: {
-    type: DataTypes14.TEXT,
+    type: DataTypes15.TEXT,
     allowNull: false
   }
 }, {
@@ -2647,32 +2697,32 @@ var webhookPayment_default = webhookPayment;
 import { Router as Router37 } from "express";
 
 // src/Modal/Withdraw.modal.js
-import { DataTypes as DataTypes15 } from "sequelize";
+import { DataTypes as DataTypes16 } from "sequelize";
 var Withdrawal = sequelize_default.define("withdrawals", {
   id: {
-    type: DataTypes15.INTEGER,
+    type: DataTypes16.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes15.STRING,
+    type: DataTypes16.STRING,
     allowNull: false
   },
   amount: {
-    type: DataTypes15.DECIMAL(10, 2),
+    type: DataTypes16.DECIMAL(10, 2),
     allowNull: false
   },
   status: {
-    type: DataTypes15.ENUM("PENDING", "SUCCESS", "REJECTED"),
+    type: DataTypes16.ENUM("PENDING", "SUCCESS", "REJECTED"),
     defaultValue: "PENDING"
   },
   transactionId: {
-    type: DataTypes15.STRING,
+    type: DataTypes16.STRING,
     // Admin jab payment karega tab fill karega
     allowNull: true
   },
   remarks: {
-    type: DataTypes15.STRING,
+    type: DataTypes16.STRING,
     allowNull: true
   }
 }, {
@@ -3299,10 +3349,25 @@ var notifications = Router46();
 notifications.use(authenticateToken, allowRoles("admin"));
 notifications.get("/", handle(async (_req, res) => {
   const [list, unread] = await Promise.all([
-    Notification.findAll({ order: [["id", "DESC"]], limit: 100 }),
+    Notification.findAll({
+      attributes: ["id", "event", "orderId", "details", "read_at", "created_at"],
+      include: [{ model: NotificationMessage, as: "messages", attributes: ["id", "phone", "status", "error"] }],
+      order: [["id", "DESC"], [{ model: NotificationMessage, as: "messages" }, "id", "ASC"]],
+      limit: 100
+    }),
     Notification.count({ where: { read_at: null } })
   ]);
-  res.json({ success: true, notifications: list, unread, phone: notifyPhone(), whatsappReady: whatsappReady() });
+  res.json({
+    success: true,
+    notifications: list.map((n) => ({
+      ...n.toJSON(),
+      status: overallStatus(n.messages),
+      error: n.messages.find((m) => m.error)?.error ?? null
+    })),
+    unread,
+    phones: notifyPhones(),
+    whatsappReady: whatsappReady()
+  });
 }));
 notifications.post("/read", handle(async (_req, res) => {
   await Notification.update({ read_at: /* @__PURE__ */ new Date() }, { where: { read_at: null } });
@@ -3310,9 +3375,12 @@ notifications.post("/read", handle(async (_req, res) => {
 }));
 notifications.post("/:id/send", handle(async (req, res) => {
   if (!whatsappReady()) throw new BookingError(409, "WhatsApp is not set up on the server yet");
-  const row = /^\d{1,9}$/.test(req.params.id) ? await resend(Number(req.params.id)) : null;
-  if (!row) throw new BookingError(409, "This message was already sent");
-  if (row.status !== "sent") throw new BookingError(502, `WhatsApp did not accept it: ${row.error}`);
+  const messages = /^\d{1,9}$/.test(req.params.id) ? await resend(Number(req.params.id)) : null;
+  if (!messages) throw new BookingError(409, "This message was already sent");
+  const unsent = messages.filter((m) => m.status !== "sent");
+  if (unsent.length) {
+    throw new BookingError(502, `Not sent to ${unsent.map((m) => `+${m.phone}`).join(", ")}: ${unsent[0].error ?? "still sending"}`);
+  }
   res.json({ success: true });
 }));
 var notifications_default = notifications;

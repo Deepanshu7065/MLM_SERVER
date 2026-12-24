@@ -3,8 +3,8 @@
  *
  * Needs in .env:
  *   WHATSAPP_TOKEN             system user token with whatsapp_business_messaging
- *   WHATSAPP_PHONE_NUMBER_ID   id of the business number that sends. It must not be NOTIFY_PHONE itself.
- * Optional: NOTIFY_PHONE, WHATSAPP_TEMPLATE, WHATSAPP_TEMPLATE_LANG, WHATSAPP_API_VERSION
+ *   WHATSAPP_PHONE_NUMBER_ID   id of the business number that sends. It must not be one of the NOTIFY_PHONE numbers.
+ * Optional: NOTIFY_PHONE (one or more numbers with 91, separated by commas), WHATSAPP_TEMPLATE, WHATSAPP_TEMPLATE_LANG, WHATSAPP_API_VERSION
  *
  * WhatsApp only allows approved templates here. Create a Utility template named "booking_update",
  * language English (en), with this body:
@@ -17,7 +17,11 @@
  *   Visit: {{6}}
  *   Open the admin panel for details.
  */
-export const notifyPhone = () => (process.env.NOTIFY_PHONE || "918285863367").replace(/\D/g, "");
+/** The owner's numbers. Every booking message goes to each of them. */
+export const notifyPhones = () => {
+    const phones = (process.env.NOTIFY_PHONE || "918285863367,917065867460").split(",").map((p) => p.replace(/\D/g, ""));
+    return [...new Set(phones.filter(Boolean))];
+};
 
 export const whatsappReady = () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
 

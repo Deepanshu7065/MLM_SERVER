@@ -35,15 +35,14 @@ export const authenticateToken = async (req, res, next) => {
       return res.status(401).json({ error: "User no longer exists" });
     }
 
-    // An admin looking at this account (see Router/Admin/switchUser.js) may only read.
+    // An admin logged in as this user (see Router/Admin/switchUser.js) can do what the user can.
     if (decoded.viewedBy) {
       const admin = await User.findByPk(decoded.viewedBy, { attributes: ["role"] });
       if (admin?.role !== "admin") {
         return res.status(403).json({ error: "Token invalid or expired" });
       }
       if (req.method !== "GET") {
-        const message = "View only. Go back to your admin account to make changes.";
-        return res.status(409).json({ success: false, viewOnly: true, message, error: message });
+        console.log(`Admin ${decoded.viewedBy} as ${user.userId}: ${req.method} ${req.originalUrl}`);
       }
     }
 

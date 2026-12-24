@@ -7,8 +7,8 @@ import { allowRoles } from "../../../middleware/roleMiddleware.js";
 const switchUser = Router();
 
 // POST /switch-user/:userId
-// Gives an admin a one hour, view-only session as a customer or employee.
-// authenticateToken refuses every change made with it.
+// Logs an admin in as a customer or employee for one hour, without their password.
+// authenticateToken logs every change made with this session.
 switchUser.post("/:userId", authenticateToken, allowRoles("admin"), async (req, res) => {
   try {
     const user = await User.findOne({ where: { userId: req.params.userId } });
