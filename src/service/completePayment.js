@@ -1,5 +1,6 @@
 import sequelize from "../DB/sequelize.js";
-import { CartItem, Order, OrderCourses, Payment } from "../Modal/index.js";
+import { CartItem, CartRate, Order, OrderCourses, Payment } from "../Modal/index.js";
+import { notifyBooking } from "./notificationService.js";
 import { processCommission } from "./commissionServices.js";
 
 /** Our Cashfree order ids look like ORDER_<payments.id>_<timestamp>. */
@@ -42,12 +43,15 @@ export async function completePayment(paymentId, cfPaymentId) {
                 { transaction },
             );
             // Paid services leave the cart, so they are not paid for twice.
-            await CartItem.destroy({ where: { userId: payment.userId, course_id: courseIds.map(Number) }, transaction });
+            const inCart = { userId: payment.userId, course_id: courseIds.map(Number) };
+            await CartItem.destroy({ where: inCart, transaction });
+            await CartRate.destroy({ where: inCart, transaction });
         }
         return { order: created, isNew: true };
     });
 
     if (isNew) {
+        notifyBooking("booked", order.orderId);
         try {
             await processCommission(order.userId, order.orderId, order.totalAmount);
         } catch (err) {

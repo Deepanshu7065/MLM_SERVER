@@ -2,6 +2,7 @@ import { Router } from "express";
 import Payment from "../../Modal/Payment.modal.js";
 import Courses from "../../Modal/courses.modal.js";
 import User from "../../Modal/User.modal.js";
+import { applyPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { allowRoles } from "../../../middleware/roleMiddleware.js";
 
@@ -20,14 +21,16 @@ getPayment.get("/", authenticateToken, allowRoles("admin"), async (req, res) => 
         const courseIds = payment.courseIds || [];
         let courses = [];
         if (courseIds.length > 0) {
-          courses = await Courses.findAll({
+          courses = (await Courses.findAll({
             where: { id: courseIds },
             attributes: ["id", "course_name", "price", "image", "duration"],
-          });
+          })).map((c) => c.toJSON());
         }
         return { ...payment.toJSON(), courses };
       })
     );
+
+    await applyPaidRates(paymentsWithCourses.map((p) => [p.id, p.courses]));
 
     res.status(200).json({ success: true, payment: paymentsWithCourses });
   } catch (error) {

@@ -1,0 +1,27 @@
+import { DataTypes } from "sequelize";
+import sequelize from "../DB/sequelize.js";
+
+export const NOTIFICATION_EVENTS = ["booked", "completed", "cancelled"];
+
+/** One message to the owner about a booking. Also the list on the admin Notifications page. */
+export const Notification = sequelize.define("notifications", {
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    event: { type: DataTypes.STRING(20), allowNull: false, validate: { isIn: [NOTIFICATION_EVENTS] } },
+    orderId: { type: DataTypes.INTEGER, allowNull: false },
+    phone: { type: DataTypes.STRING(20), allowNull: false },
+    details: { type: DataTypes.JSON, allowNull: false }, // title, booking, customer, services, amount, visit
+    // off: WhatsApp was not set up. pending: waiting to be sent, or sent again.
+    status: { type: DataTypes.STRING(10), allowNull: false, defaultValue: "pending" }, // pending | sending | sent | failed | off
+    attempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    error: DataTypes.STRING(300),
+    message_id: DataTypes.STRING(200),
+    sent_at: DataTypes.DATE,
+    read_at: DataTypes.DATE,
+}, {
+    timestamps: true,
+    createdAt: "created_at",
+    updatedAt: "updated_at",
+    tableName: "notifications",
+    // The browser and the Cashfree webhook can report the same payment, so one row per event.
+    indexes: [{ unique: true, fields: ["orderId", "event"] }, { fields: ["status"] }],
+});

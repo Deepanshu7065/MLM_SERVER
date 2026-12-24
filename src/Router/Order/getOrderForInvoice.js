@@ -3,6 +3,7 @@ import Order from "../../Modal/order.js";
 import Payment from "../../Modal/Payment.modal.js";
 import User from "../../Modal/User.modal.js";
 import Courses from "../../Modal/courses.modal.js";
+import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
 const getOrderForInvoice = Router();
@@ -45,6 +46,7 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
             return res.status(403).json({ success: false, message: "Unauthorized" });
         }
 
+        const [{ ordered_courses }] = await ordersWithPaidRates([order]);
         const totalAmount = Number(order.totalAmount ?? 0);
         const GST_RATE = 0.18;
         const baseAmount = Math.round(totalAmount / (1 + GST_RATE));
@@ -61,9 +63,10 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
                     email: order.user?.email ?? "",
                     phone: order.user?.phone ?? "",
                 },
-                ordered_courses: (order.ordered_courses ?? []).map((c) => ({
+                ordered_courses: (ordered_courses ?? []).map((c) => ({
                     id: c.id,
                     course_name: c.course_name,
+                    rate_label: c.rate_label ?? null,
                     price: Number(c.price),
                     category_id: c.category_id
                 })),

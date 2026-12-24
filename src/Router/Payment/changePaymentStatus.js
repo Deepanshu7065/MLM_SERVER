@@ -5,8 +5,10 @@ import OrderCourses from "../../Modal/OrderCourse.modal.js";
 import User from "../../Modal/User.modal.js";
 import Courses from "../../Modal/courses.modal.js";
 import Commission from "../../Modal/Commission.modal.js"; // ✅ MISSING IMPORT FIX
+import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { allowRoles } from "../../../middleware/roleMiddleware.js";
+import { notifyBooking } from "../../service/notificationService.js";
 import { processCommission } from "../../service/commissionServices.js";
 
 const changePaymentStatus = Router();
@@ -62,7 +64,12 @@ changePaymentStatus.patch(
         await order.save();
       }
 
+      if (previousStatus === "SUCCESS" && orderStatus === "cancelled") {
+        notifyBooking("cancelled", order.orderId, "admin");
+      }
+
       if (status === "SUCCESS" && previousStatus !== "SUCCESS") {
+        notifyBooking("booked", order.orderId);
         const existingComm = await Commission.findOne({
           where: { orderId: order.orderId },
         });
@@ -102,7 +109,7 @@ changePaymentStatus.patch(
         ],
       });
 
-      res.json({ success: true, order: finalData });
+      res.json({ success: true, order: (await ordersWithPaidRates([finalData]))[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

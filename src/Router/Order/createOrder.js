@@ -83,6 +83,7 @@ import Order from "../../Modal/order.js";
 import User from "../../Modal/User.modal.js";
 import Courses from "../../Modal/courses.modal.js";
 import Payment from "../../Modal/Payment.modal.js";
+import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
 const createOrder = Router();
@@ -137,7 +138,7 @@ createOrder.post("/", authenticateToken, async (req, res) => {
         res.status(200).json({
             success: true,
             message: "Order details fetched successfully",
-            order: finalOrderData
+            order: (await ordersWithPaidRates([finalOrderData]))[0]
         });
 
     } catch (error) {

@@ -3,6 +3,7 @@ import Order from "../../Modal/order.js";
 import User from "../../Modal/User.modal.js";
 import Payment from "../../Modal/Payment.modal.js";
 import Courses from "../../Modal/courses.modal.js";
+import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { allowRoles } from "../../../middleware/roleMiddleware.js";
 
@@ -20,7 +21,7 @@ getOrder.get("/", authenticateToken, allowRoles("admin"), async (req, res) => {
             order: [["created_at", "DESC"]],
         });
 
-        res.status(200).json({ success: true, count: orders.length, orders });
+        res.status(200).json({ success: true, count: orders.length, orders: await ordersWithPaidRates(orders) });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }

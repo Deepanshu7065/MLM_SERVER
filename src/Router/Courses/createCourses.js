@@ -1,4 +1,6 @@
 import { Router } from "express";
+import sequelize from "../../DB/sequelize.js";
+import { lowestPrice, RateError, readRates, saveRates, withRates } from "../../service/rateService.js";
 import Courses from "../../Modal/courses.modal.js";
 import User from "../../Modal/User.modal.js";
 // fs ki ab zaroorat nahi hai agar aap sirf Cloudinary use kar rahe hain
@@ -10,7 +12,10 @@ const createCourses = Router();
 
 createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
   try {
-    const { course_name, lesson, description, price, duration, category_id } = req.body;
+    const { course_name, lesson, description, duration, category_id } = req.body;
+    const rates = readRates(req.body.rates) ?? [];
+    // With several rates, courses.price is the lowest one: the "from" price.
+    const price = rates.length > 0 ? lowestPrice(rates) : req.body.price;
     const user_id = req.user.userId;
 
     if (!course_name || !description || !price || !duration || !category_id || !lesson) {
@@ -30,15 +35,19 @@ createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImag
 
     const imageURL = req.file.path; 
 
-    const course = await Courses.create({
-      course_name,
-      description,
-      image: imageURL,
-      price: priceNum,
-      duration: durationNum,
-      category_id,
-      userId: user_id,
-      lesson
+    const course = await sequelize.transaction(async (transaction) => {
+      const created = await Courses.create({
+        course_name,
+        description,
+        image: imageURL,
+        price: priceNum,
+        duration: durationNum,
+        category_id,
+        userId: user_id,
+        lesson
+      }, { transaction });
+      await saveRates(created.id, rates, transaction);
+      return created.reload({ include: [withRates], transaction });
     });
 
     res.status(200).json({
@@ -47,6 +56,7 @@ createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImag
     });
 
   } catch (err) {
+    if (err instanceof RateError) return res.status(400).json({ error: err.message });
     console.error("Error:", err);
     res.status(500).json({ error: err.message });
   }

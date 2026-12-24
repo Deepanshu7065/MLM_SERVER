@@ -1,4 +1,7 @@
 import { Router } from "express";
+import sequelize from "../../DB/sequelize.js";
+import { ServiceRate } from "../../Modal/Rate.modal.js";
+import { lowestPrice, RateError, readRates, saveRates, withRates } from "../../service/rateService.js";
 import Courses from "../../Modal/courses.modal.js";
 import { uploadCourseImage } from "../../../middleware/upload.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
@@ -11,7 +14,8 @@ const manageCourses = Router();
 manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
     try {
         const courseId = req.params.id;
-        const updates = req.body;
+        const { rates: sentRates, ...updates } = req.body;
+        const rates = readRates(sentRates);
         
         const course = await Courses.findByPk(courseId);
         
@@ -33,7 +37,14 @@ manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseIm
             }
         }
         
-        await course.update(updates);
+        await sequelize.transaction(async (transaction) => {
+            if (rates) await saveRates(course.id, rates, transaction);
+            // With several rates, courses.price is always the lowest one: the "from" price.
+            const current = await ServiceRate.findAll({ where: { course_id: course.id }, transaction });
+            if (current.length > 0) updates.price = lowestPrice(current);
+            await course.update(updates, { transaction });
+        });
+        await course.reload({ include: [withRates] });
 
         res.status(200).json({ 
             message: "Course updated successfully!",
@@ -41,6 +52,7 @@ manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseIm
         });
 
     } catch (err) {
+        if (err instanceof RateError) return res.status(400).json({ error: err.message });
         console.error("Error:", err);
         if (req.file) {
             fs.unlink(req.file.path, (unlinkErr) => {
@@ -63,6 +75,7 @@ manageCourses.delete("/:id", authenticateToken, allowRoles("admin"), async (req,
         const imagePath = course.image;
 
         await course.destroy();
+        await ServiceRate.destroy({ where: { course_id: courseId } });
 
         if (imagePath && fs.existsSync(imagePath)) {
             fs.unlink(imagePath, (err) => {

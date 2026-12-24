@@ -1,5 +1,6 @@
 import sequelize from "../DB/sequelize.js";
 import { Order, User, Payment, Courses, Booking, BookingEvent, BookingPhoto } from "../Modal/index.js";
+import { applyPaidRates } from "./rateService.js";
 
 export class BookingError extends Error {
     constructor(status, message) {
@@ -68,11 +69,18 @@ const include = (detail) => [
 const statusOf = (order, booking) =>
     isOldOrder(order) ? "closed" : order.status === "cancelled" ? "cancelled" : booking?.status ?? "needs_schedule";
 
+/** Presents orders with the rate and price that were paid, not today's price. */
+async function presentAll(orders, viewer) {
+    const services = orders.map((o) => o.ordered_courses.map((s) => s.toJSON()));
+    await applyPaidRates(orders.map((o, i) => [o.payment_id, services[i]]));
+    return orders.map((o, i) => present(o, services[i], viewer));
+}
+
 /** Employees get what the job needs: no prices, payment details or customer email. */
-function present(order, viewer) {
+function present(order, orderedServices, viewer) {
     const b = order.booking;
     const forEmployee = viewer.role === "employee" && order.userId !== viewer.userId;
-    const services = order.ordered_courses.map((s) => ({
+    const services = orderedServices.map((s) => ({
         id: s.id,
         course_name: s.course_name,
         description: s.description,
@@ -80,6 +88,7 @@ function present(order, viewer) {
         duration: s.duration,
         lesson: s.lesson,
         category_id: s.category_id,
+        rate_label: s.rate_label ?? null,
         ...(forEmployee ? {} : { price: s.price }),
     }));
     const shared = {
@@ -127,7 +136,7 @@ export async function listBookings(viewer, scope) {
         all: {},
     }[scope];
     const orders = await Order.findAll({ where, include: include(false), order: [["created_at", "DESC"]] });
-    return orders.map((o) => present(o, viewer));
+    return presentAll(orders, viewer);
 }
 
 const parseId = (value) => {
@@ -144,7 +153,7 @@ export async function getBooking(viewer, id) {
     const order = await Order.findByPk(parseId(id), { include: include(true) });
     // 404 for other people's bookings too, so order numbers cannot be probed.
     if (!order || !canView(viewer, order, order.booking)) throw new BookingError(404, "Booking not found");
-    return present(order, viewer);
+    return (await presentAll([order], viewer))[0];
 }
 
 /**

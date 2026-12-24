@@ -374,6 +374,59 @@ var BookingPhoto = sequelize_default.define("booking_photos", {
   indexes: [{ fields: ["orderId"] }]
 });
 
+// src/Modal/Notification.modal.js
+import { DataTypes as DataTypes10 } from "sequelize";
+var NOTIFICATION_EVENTS = ["booked", "completed", "cancelled"];
+var Notification = sequelize_default.define("notifications", {
+  id: { type: DataTypes10.INTEGER, primaryKey: true, autoIncrement: true },
+  event: { type: DataTypes10.STRING(20), allowNull: false, validate: { isIn: [NOTIFICATION_EVENTS] } },
+  orderId: { type: DataTypes10.INTEGER, allowNull: false },
+  phone: { type: DataTypes10.STRING(20), allowNull: false },
+  details: { type: DataTypes10.JSON, allowNull: false },
+  // title, booking, customer, services, amount, visit
+  // off: WhatsApp was not set up. pending: waiting to be sent, or sent again.
+  status: { type: DataTypes10.STRING(10), allowNull: false, defaultValue: "pending" },
+  // pending | sending | sent | failed | off
+  attempts: { type: DataTypes10.INTEGER, allowNull: false, defaultValue: 0 },
+  error: DataTypes10.STRING(300),
+  message_id: DataTypes10.STRING(200),
+  sent_at: DataTypes10.DATE,
+  read_at: DataTypes10.DATE
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: "updated_at",
+  tableName: "notifications",
+  // The browser and the Cashfree webhook can report the same payment, so one row per event.
+  indexes: [{ unique: true, fields: ["orderId", "event"] }, { fields: ["status"] }]
+});
+
+// src/Modal/Rate.modal.js
+import { DataTypes as DataTypes11 } from "sequelize";
+var ServiceRate = sequelize_default.define("service_rates", {
+  id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: true },
+  course_id: { type: DataTypes11.INTEGER, allowNull: false },
+  label: { type: DataTypes11.STRING(60), allowNull: false },
+  price: { type: DataTypes11.INTEGER, allowNull: false },
+  // rupees, including GST
+  position: { type: DataTypes11.INTEGER, allowNull: false, defaultValue: 0 }
+}, {
+  timestamps: false,
+  tableName: "service_rates",
+  indexes: [{ fields: ["course_id"] }]
+});
+var CartRate = sequelize_default.define("cart_rates", {
+  userId: { type: DataTypes11.STRING, primaryKey: true, field: "userId" },
+  course_id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: false },
+  rate_id: { type: DataTypes11.INTEGER, allowNull: false }
+}, { timestamps: false, tableName: "cart_rates" });
+var PaymentRate = sequelize_default.define("payment_rates", {
+  payment_id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: false },
+  course_id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: false },
+  label: DataTypes11.STRING(60),
+  price: { type: DataTypes11.INTEGER, allowNull: false }
+}, { timestamps: false, tableName: "payment_rates" });
+
 // src/Modal/index.js
 User_modal_default.hasMany(order_default, { foreignKey: "userId", sourceKey: "userId" });
 order_default.belongsTo(User_modal_default, { foreignKey: "userId", targetKey: "userId", as: "user" });
@@ -452,6 +505,7 @@ order_default.hasOne(Booking, { foreignKey: "orderId", as: "booking", constraint
 Booking.belongsTo(User_modal_default, { foreignKey: "employeeUserId", targetKey: "userId", as: "employee", constraints: false });
 Booking.hasMany(BookingEvent, { foreignKey: "orderId", as: "events", constraints: false });
 Booking.hasMany(BookingPhoto, { foreignKey: "orderId", as: "photos", constraints: false });
+courses_modal_default.hasMany(ServiceRate, { foreignKey: "course_id", as: "rates", constraints: false });
 
 // utils/seedAdmin.js
 import bcrypt from "bcryptjs";
@@ -571,9 +625,9 @@ async function sendOtpEmail({ to, subject, html }) {
   const fromName = process.env.EMAIL_FROM_NAME || "DM Advance Tech";
   const fromEmail = process.env.EMAIL_USER || "techdmadvance@gmail.com";
   if (process.env.RESEND_API_KEY) {
-    const resend = new Resend(process.env.RESEND_API_KEY);
+    const resend2 = new Resend(process.env.RESEND_API_KEY);
     const from = process.env.EMAIL_FROM || `${fromName} <onboarding@resend.dev>`;
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await resend2.emails.send({
       from,
       to: [to],
       subject,
@@ -1069,6 +1123,87 @@ var updatePassword_default = updatePassword;
 
 // src/Router/Courses/courses.js
 import { Router as Router10 } from "express";
+
+// src/service/rateService.js
+var MAX_RATES = 20;
+var MAX_PRICE = 1e7;
+var RateError = class extends Error {
+};
+var withRates = {
+  model: ServiceRate,
+  as: "rates",
+  attributes: ["id", "label", "price"],
+  separate: true,
+  order: [["position", "ASC"], ["id", "ASC"]]
+};
+function readRates(value) {
+  if (value === void 0) return null;
+  let list;
+  try {
+    list = typeof value === "string" ? JSON.parse(value) : value;
+  } catch {
+    list = null;
+  }
+  if (!Array.isArray(list)) throw new RateError("Rates are not in the right format.");
+  if (list.length === 1) throw new RateError("Add at least two rates, or use a single price.");
+  if (list.length > MAX_RATES) throw new RateError(`A service can have up to ${MAX_RATES} rates.`);
+  const seen = /* @__PURE__ */ new Set();
+  return list.map((r, position) => {
+    const label = String(r?.label ?? "").trim();
+    const price = Number(r?.price);
+    if (!label || label.length > 60) throw new RateError("Give every rate a name of up to 60 characters.");
+    if (!Number.isInteger(price) || price < 1 || price > MAX_PRICE) {
+      throw new RateError(`Enter a price in whole rupees for "${label}".`);
+    }
+    if (seen.has(label.toLowerCase())) throw new RateError(`"${label}" is used for two rates.`);
+    seen.add(label.toLowerCase());
+    return { id: Number.isInteger(r?.id) ? r.id : null, label, price, position };
+  });
+}
+var lowestPrice = (rates) => Math.min(...rates.map((r) => r.price));
+async function saveRates(courseId, rates, transaction) {
+  const current = await ServiceRate.findAll({ where: { course_id: courseId }, transaction });
+  const kept = /* @__PURE__ */ new Set();
+  for (const { id, ...fields } of rates) {
+    const existing = id && !kept.has(id) && current.find((r) => r.id === id);
+    if (existing) {
+      kept.add(id);
+      await existing.update(fields, { transaction });
+    } else {
+      await ServiceRate.create({ ...fields, course_id: courseId }, { transaction });
+    }
+  }
+  const removed = current.filter((r) => !kept.has(r.id)).map((r) => r.id);
+  if (removed.length > 0) await ServiceRate.destroy({ where: { id: removed }, transaction });
+}
+function priceFor(service, rateId) {
+  const rates = service.rates ?? [];
+  if (rates.length === 0) return { rate: null, price: Number(service.price) };
+  const rate = rates.find((r) => r.id === Number(rateId));
+  return rate ? { rate, price: rate.price } : null;
+}
+async function applyPaidRates(rows) {
+  const ids = [...new Set(rows.map(([id]) => id).filter(Boolean))];
+  if (ids.length === 0) return;
+  const paid = new Map(
+    (await PaymentRate.findAll({ where: { payment_id: ids }, raw: true })).map((r) => [`${r.payment_id}:${r.course_id}`, r])
+  );
+  for (const [paymentId, services] of rows) {
+    for (const service of services ?? []) {
+      const line = paid.get(`${paymentId}:${service.id}`);
+      if (!line) continue;
+      service.price = line.price;
+      service.rate_label = line.label;
+    }
+  }
+}
+async function ordersWithPaidRates(orders) {
+  const plain = orders.map((o) => o.toJSON());
+  await applyPaidRates(plain.map((o) => [o.payment_id, o.ordered_courses]));
+  return plain;
+}
+
+// src/Router/Courses/courses.js
 var courses = Router10();
 courses.get("/", async (req, res) => {
   try {
@@ -1077,8 +1212,10 @@ courses.get("/", async (req, res) => {
         {
           model: User_modal_default,
           attributes: ["userId", "email", "name", "phone"]
-        }
-      ]
+        },
+        withRates
+      ],
+      order: [["id", "ASC"]]
     });
     res.status(200).json({ courses: coursesList });
   } catch (error) {
@@ -1131,7 +1268,9 @@ var allowRoles = (...roles) => {
 var createCourses = Router11();
 createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
   try {
-    const { course_name, lesson, description, price, duration, category_id } = req.body;
+    const { course_name, lesson, description, duration, category_id } = req.body;
+    const rates = readRates(req.body.rates) ?? [];
+    const price = rates.length > 0 ? lowestPrice(rates) : req.body.price;
     const user_id = req.user.userId;
     if (!course_name || !description || !price || !duration || !category_id || !lesson) {
       return res.status(400).json({ error: "Missing required fields." });
@@ -1144,21 +1283,26 @@ createCourses.post("/", authenticateToken, allowRoles("admin"), uploadCourseImag
     if (!user2) return res.status(404).json({ error: "User not found." });
     if (!req.file) return res.status(400).json({ error: "Image file is required." });
     const imageURL = req.file.path;
-    const course = await courses_modal_default.create({
-      course_name,
-      description,
-      image: imageURL,
-      price: priceNum,
-      duration: durationNum,
-      category_id,
-      userId: user_id,
-      lesson
+    const course = await sequelize_default.transaction(async (transaction) => {
+      const created = await courses_modal_default.create({
+        course_name,
+        description,
+        image: imageURL,
+        price: priceNum,
+        duration: durationNum,
+        category_id,
+        userId: user_id,
+        lesson
+      }, { transaction });
+      await saveRates(created.id, rates, transaction);
+      return created.reload({ include: [withRates], transaction });
     });
     res.status(200).json({
       message: "Course created successfully.",
       course
     });
   } catch (err) {
+    if (err instanceof RateError) return res.status(400).json({ error: err.message });
     console.error("Error:", err);
     res.status(500).json({ error: err.message });
   }
@@ -1172,7 +1316,8 @@ var manageCourses = Router12();
 manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseImage, async (req, res) => {
   try {
     const courseId = req.params.id;
-    const updates = req.body;
+    const { rates: sentRates, ...updates } = req.body;
+    const rates = readRates(sentRates);
     const course = await courses_modal_default.findByPk(courseId);
     if (!course) {
       return res.status(404).json({ error: "Course not found." });
@@ -1188,12 +1333,19 @@ manageCourses.put("/:id", authenticateToken, allowRoles("admin"), uploadCourseIm
         });
       }
     }
-    await course.update(updates);
+    await sequelize_default.transaction(async (transaction) => {
+      if (rates) await saveRates(course.id, rates, transaction);
+      const current = await ServiceRate.findAll({ where: { course_id: course.id }, transaction });
+      if (current.length > 0) updates.price = lowestPrice(current);
+      await course.update(updates, { transaction });
+    });
+    await course.reload({ include: [withRates] });
     res.status(200).json({
       message: "Course updated successfully!",
       course
     });
   } catch (err) {
+    if (err instanceof RateError) return res.status(400).json({ error: err.message });
     console.error("Error:", err);
     if (req.file) {
       fs.unlink(req.file.path, (unlinkErr) => {
@@ -1212,6 +1364,7 @@ manageCourses.delete("/:id", authenticateToken, allowRoles("admin"), async (req,
     }
     const imagePath = course.image;
     await course.destroy();
+    await ServiceRate.destroy({ where: { course_id: courseId } });
     if (imagePath && fs.existsSync(imagePath)) {
       fs.unlink(imagePath, (err) => {
         if (err) console.error("Error deleting image file:", err);
@@ -1339,7 +1492,8 @@ var router = Router14();
 router.get("/:id", async (req, res) => {
   try {
     const course = await courses_modal_default.findOne({
-      where: { id: req.params.id }
+      where: { id: req.params.id },
+      include: [withRates]
     });
     res.status(200).json({ course });
   } catch (error) {
@@ -1356,13 +1510,26 @@ cartRouter.get("/:userId", authenticateToken, async (req, res) => {
   try {
     const userIdFromToken = req.user.userId;
     const cart = await Cart_modal_default.findAll({
-      where: { userId: req.params.userId },
+      where: { userId: userIdFromToken },
       include: [{
         model: courses_modal_default,
-        attributes: ["id", "course_name", "price", "image", "duration"]
+        attributes: ["id", "course_name", "price", "image", "duration", "category_id"],
+        include: [withRates]
       }]
     });
-    res.json(cart);
+    const choices = await CartRate.findAll({ where: { userId: userIdFromToken }, raw: true });
+    const rateOf = new Map(choices.map((c) => [c.course_id, c.rate_id]));
+    res.json(cart.map((row) => {
+      const item = row.toJSON();
+      if (!item.course) return item;
+      const chosen = priceFor(item.course, rateOf.get(item.course_id));
+      return {
+        ...item,
+        rate_id: chosen?.rate?.id ?? null,
+        needsRate: !chosen,
+        course: { ...item.course, price: chosen?.price ?? 0, rate_label: chosen?.rate?.label ?? null }
+      };
+    }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1373,15 +1540,15 @@ var cart_default = cartRouter;
 import { Router as Router16 } from "express";
 
 // src/Modal/UserCourse.modal.js
-import { DataTypes as DataTypes10 } from "sequelize";
+import { DataTypes as DataTypes12 } from "sequelize";
 var UserCourse = sequelize_default.define("user_courses", {
   id: {
-    type: DataTypes10.INTEGER,
+    type: DataTypes12.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   user_id: {
-    type: DataTypes10.INTEGER,
+    type: DataTypes12.INTEGER,
     allowNull: false,
     references: {
       model: "Users",
@@ -1389,11 +1556,11 @@ var UserCourse = sequelize_default.define("user_courses", {
     }
   },
   course_id: {
-    type: DataTypes10.INTEGER,
+    type: DataTypes12.INTEGER,
     allowNull: false
   },
   payment_id: {
-    type: DataTypes10.INTEGER,
+    type: DataTypes12.INTEGER,
     allowNull: false
   }
 }, {
@@ -1426,26 +1593,39 @@ import { Router as Router17 } from "express";
 var createCart = Router17();
 createCart.post("/", authenticateToken, async (req, res) => {
   try {
-    const { course_id } = req.body;
+    const { course_id, rate_id } = req.body;
     const userIdFromToken = req.user.userId;
     if (!course_id) {
       return res.status(400).json({ message: "Course ID is required" });
     }
+    const service = await courses_modal_default.findByPk(course_id, { include: [withRates] });
+    if (!service) {
+      return res.status(404).json({ message: "This service is no longer available" });
+    }
+    const chosen = priceFor(service, rate_id);
+    if (!chosen) {
+      return res.status(400).json({ message: "Choose a rate for this service" });
+    }
+    const saveChoice = () => chosen.rate ? CartRate.upsert({ userId: userIdFromToken, course_id: service.id, rate_id: chosen.rate.id }) : CartRate.destroy({ where: { userId: userIdFromToken, course_id: service.id } });
     const already = await Cart_modal_default.findOne({
       where: {
         userId: userIdFromToken,
         course_id
       }
     });
-    ;
-    if (already) {
-      return res.status(400).json({ message: "Course already in cart" });
+    if (already && chosen.rate) {
+      await saveChoice();
+      return res.json({ message: "Rate updated" });
     }
+    if (already) {
+      return res.status(400).json({ message: "This service is already in your cart" });
+    }
+    await saveChoice();
     await Cart_modal_default.create({
       userId: userIdFromToken,
       course_id
     });
-    res.json({ message: "Course added to your cart successfully" });
+    res.json({ message: "Added to your cart" });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1465,6 +1645,7 @@ deleteCart.delete("/:course_id", authenticateToken, async (req, res) => {
         userId: userIdFromToken
       }
     });
+    await CartRate.destroy({ where: { course_id, userId: userIdFromToken } });
     if (!deleted) {
       return res.status(404).json({ message: "Cart item not found" });
     }
@@ -1522,7 +1703,7 @@ createOrder.post("/", authenticateToken, async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Order details fetched successfully",
-      order: finalOrderData
+      order: (await ordersWithPaidRates([finalOrderData]))[0]
     });
   } catch (error) {
     console.error("\u274C Final Order Error:", error);
@@ -1544,7 +1725,7 @@ getOrder.get("/", authenticateToken, allowRoles("admin"), async (req, res) => {
       ],
       order: [["created_at", "DESC"]]
     });
-    res.status(200).json({ success: true, count: orders.length, orders });
+    res.status(200).json({ success: true, count: orders.length, orders: await ordersWithPaidRates(orders) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1582,14 +1763,15 @@ getUserPayment.get("/", authenticateToken, async (req, res) => {
         const courseIds = payment.courseIds || [];
         let courses2 = [];
         if (courseIds.length > 0) {
-          courses2 = await courses_modal_default.findAll({
+          courses2 = (await courses_modal_default.findAll({
             where: { id: courseIds },
             attributes: ["id", "course_name", "price", "image", "duration"]
-          });
+          })).map((c) => c.toJSON());
         }
         return { ...payment.toJSON(), courses: courses2 };
       })
     );
+    await applyPaidRates(paymentsWithCourses.map((p) => [p.id, p.courses]));
     res.status(200).json({ success: true, payment: paymentsWithCourses });
   } catch (error) {
     console.error("\u274C Payment fetch error:", error);
@@ -1612,14 +1794,15 @@ getPayment.get("/", authenticateToken, allowRoles("admin"), async (req, res) => 
         const courseIds = payment.courseIds || [];
         let courses2 = [];
         if (courseIds.length > 0) {
-          courses2 = await courses_modal_default.findAll({
+          courses2 = (await courses_modal_default.findAll({
             where: { id: courseIds },
             attributes: ["id", "course_name", "price", "image", "duration"]
-          });
+          })).map((c) => c.toJSON());
         }
         return { ...payment.toJSON(), courses: courses2 };
       })
     );
+    await applyPaidRates(paymentsWithCourses.map((p) => [p.id, p.courses]));
     res.status(200).json({ success: true, payment: paymentsWithCourses });
   } catch (error) {
     console.error("\u274C Payment fetch error:", error);
@@ -1644,6 +1827,127 @@ var alluser_default = allUser;
 
 // src/Router/Payment/changePaymentStatus.js
 import { Router as Router25 } from "express";
+
+// src/service/notificationService.js
+import { Op as Op3 } from "sequelize";
+
+// src/service/whatsapp.js
+var notifyPhone = () => (process.env.NOTIFY_PHONE || "918285863367").replace(/\D/g, "");
+var whatsappReady = () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+var oneLine = (value) => String(value || "-").replace(/\s+/g, " ").trim().slice(0, 200);
+async function sendBookingUpdate(phone, d) {
+  const version = process.env.WHATSAPP_API_VERSION || "v26.0";
+  const res = await fetch(`https://graph.facebook.com/${version}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+    method: "POST",
+    signal: AbortSignal.timeout(15e3),
+    headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: phone,
+      type: "template",
+      template: {
+        name: process.env.WHATSAPP_TEMPLATE || "booking_update",
+        language: { code: process.env.WHATSAPP_TEMPLATE_LANG || "en" },
+        components: [{
+          type: "body",
+          parameters: [d.title, d.booking, d.customer, d.services, d.amount, d.visit].map((value) => ({ type: "text", text: oneLine(value) }))
+        }]
+      }
+    })
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.error?.message || `WhatsApp answered ${res.status}`);
+  return body?.messages?.[0]?.id ?? null;
+}
+
+// src/service/notificationService.js
+var MAX_ATTEMPTS = 5;
+var RETRY_EVERY_MS = 2 * 6e4;
+var TITLES = { booked: "New booking", completed: "Booking completed", cancelled: "Booking cancelled" };
+var SLOT_LABEL = {
+  "09:00-11:00": "9 AM to 11 AM",
+  "11:00-13:00": "11 AM to 1 PM",
+  "14:00-16:00": "2 PM to 4 PM",
+  "16:00-18:00": "4 PM to 6 PM"
+};
+var visitText = (b) => {
+  if (!b?.visit_date) return "Not scheduled yet";
+  const day = (/* @__PURE__ */ new Date(`${b.visit_date}T00:00:00Z`)).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return `${day}, ${SLOT_LABEL[b.visit_slot] ?? b.visit_slot}`;
+};
+async function notifyBooking(event, orderId, by) {
+  try {
+    const found = await order_default.findByPk(orderId, {
+      include: [
+        { model: User_modal_default, as: "user", attributes: ["name", "phone"] },
+        { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } },
+        { model: Booking, as: "booking" }
+      ]
+    });
+    if (!found) return;
+    const [order] = await ordersWithPaidRates([found]);
+    const phone = order.booking?.phone || order.user?.phone;
+    const details = {
+      title: by ? `${TITLES[event]} by ${by}` : TITLES[event],
+      booking: `#${order.orderId}`,
+      customer: [order.user?.name, phone].filter(Boolean).join(", "),
+      services: order.ordered_courses.map((s) => s.rate_label ? `${s.course_name} (${s.rate_label})` : s.course_name).join(", "),
+      amount: `Rs ${Number(order.totalAmount).toLocaleString("en-IN")}`,
+      visit: visitText(order.booking)
+    };
+    const [row, isNew] = await Notification.findOrCreate({
+      where: { orderId: order.orderId, event },
+      defaults: { phone: notifyPhone(), details, status: whatsappReady() ? "pending" : "off" }
+    });
+    if (isNew) await deliver(row.id);
+  } catch (err) {
+    console.error("Notification error:", err.message);
+  }
+}
+async function deliver(id) {
+  if (!whatsappReady()) return;
+  const [claimed] = await Notification.update({ status: "sending" }, { where: { id, status: "pending" } });
+  if (!claimed) return;
+  const row = await Notification.findByPk(id);
+  const attempts = row.attempts + 1;
+  try {
+    const message_id = await sendBookingUpdate(row.phone, row.details);
+    await row.update({ status: "sent", attempts, message_id, sent_at: /* @__PURE__ */ new Date(), error: null });
+  } catch (err) {
+    console.error(`WhatsApp message for booking #${row.orderId} failed:`, err.message);
+    await row.update({
+      status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+      attempts,
+      error: String(err.message).slice(0, 300)
+    });
+  }
+}
+async function resend(id) {
+  const [changed] = await Notification.update(
+    { status: "pending", attempts: 0, error: null, phone: notifyPhone() },
+    { where: { id, status: ["failed", "off", "pending"] } }
+  );
+  if (!changed) return null;
+  await deliver(id);
+  return Notification.findByPk(id);
+}
+function startNotificationRetries() {
+  const run = async () => {
+    if (!whatsappReady()) return;
+    try {
+      await Notification.update(
+        { status: "pending" },
+        { where: { status: "sending", updated_at: { [Op3.lt]: new Date(Date.now() - 5 * 6e4) } } }
+      );
+      const waiting = await Notification.findAll({ where: { status: "pending" }, attributes: ["id"], order: [["id", "ASC"]], limit: 20 });
+      for (const { id } of waiting) await deliver(id);
+    } catch (err) {
+      console.error("Notification retry error:", err.message);
+    }
+  };
+  setInterval(run, RETRY_EVERY_MS).unref();
+}
 
 // src/service/commissionServices.js
 var COMMISSION_PERCENT = { level1: 30, level2: 20 };
@@ -1771,7 +2075,11 @@ changePaymentStatus.patch(
         order.status = orderStatus;
         await order.save();
       }
+      if (previousStatus === "SUCCESS" && orderStatus === "cancelled") {
+        notifyBooking("cancelled", order.orderId, "admin");
+      }
       if (status2 === "SUCCESS" && previousStatus !== "SUCCESS") {
+        notifyBooking("booked", order.orderId);
         const existingComm = await Commission_modal_default.findOne({
           where: { orderId: order.orderId }
         });
@@ -1808,7 +2116,7 @@ changePaymentStatus.patch(
           }
         ]
       });
-      res.json({ success: true, order: finalData });
+      res.json({ success: true, order: (await ordersWithPaidRates([finalData]))[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -1830,7 +2138,7 @@ getUserOrder.get("/", authenticateToken, async (req, res) => {
       ],
       order: [["created_at", "DESC"]]
     });
-    res.json({ success: true, count: orders.length, orders });
+    res.json({ success: true, count: orders.length, orders: await ordersWithPaidRates(orders) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -2021,23 +2329,23 @@ var adminWallet_default = adminWalletRouter;
 import { Router as Router29 } from "express";
 
 // src/Modal/Contact.modal.js
-import { DataTypes as DataTypes11 } from "sequelize";
+import { DataTypes as DataTypes13 } from "sequelize";
 var Contact = sequelize_default.define("contacts", {
   ticket_id: {
-    type: DataTypes11.INTEGER,
+    type: DataTypes13.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes11.STRING,
+    type: DataTypes13.STRING,
     allowNull: false
   },
   subject: {
-    type: DataTypes11.STRING,
+    type: DataTypes13.STRING,
     allowNull: false
   },
   status: {
-    type: DataTypes11.ENUM("open", "closed"),
+    type: DataTypes13.ENUM("open", "closed"),
     defaultValue: "open"
   }
 }, {
@@ -2086,23 +2394,23 @@ var updateTicket_default = updateTicketStatus;
 import { Router as Router31 } from "express";
 
 // src/Modal/TicketMessage.modal.js
-import { DataTypes as DataTypes12 } from "sequelize";
+import { DataTypes as DataTypes14 } from "sequelize";
 var TicketMessage = sequelize_default.define("ticket_messages", {
   id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes14.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   ticket_id: {
-    type: DataTypes12.INTEGER,
+    type: DataTypes14.INTEGER,
     allowNull: false
   },
   senderId: {
-    type: DataTypes12.STRING,
+    type: DataTypes14.STRING,
     allowNull: false
   },
   message: {
-    type: DataTypes12.TEXT,
+    type: DataTypes14.TEXT,
     allowNull: false
   }
 }, {
@@ -2242,11 +2550,14 @@ async function completePayment(paymentId, cfPaymentId) {
         courseIds.map((courseId) => ({ orderId: created.orderId, courseId })),
         { transaction }
       );
-      await Cart_modal_default.destroy({ where: { userId: payment.userId, course_id: courseIds.map(Number) }, transaction });
+      const inCart = { userId: payment.userId, course_id: courseIds.map(Number) };
+      await Cart_modal_default.destroy({ where: inCart, transaction });
+      await CartRate.destroy({ where: inCart, transaction });
     }
     return { order: created, isNew: true };
   });
   if (isNew) {
+    notifyBooking("booked", order.orderId);
     try {
       await processCommission(order.userId, order.orderId, order.totalAmount);
     } catch (err) {
@@ -2336,32 +2647,32 @@ var webhookPayment_default = webhookPayment;
 import { Router as Router37 } from "express";
 
 // src/Modal/Withdraw.modal.js
-import { DataTypes as DataTypes13 } from "sequelize";
+import { DataTypes as DataTypes15 } from "sequelize";
 var Withdrawal = sequelize_default.define("withdrawals", {
   id: {
-    type: DataTypes13.INTEGER,
+    type: DataTypes15.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes13.STRING,
+    type: DataTypes15.STRING,
     allowNull: false
   },
   amount: {
-    type: DataTypes13.DECIMAL(10, 2),
+    type: DataTypes15.DECIMAL(10, 2),
     allowNull: false
   },
   status: {
-    type: DataTypes13.ENUM("PENDING", "SUCCESS", "REJECTED"),
+    type: DataTypes15.ENUM("PENDING", "SUCCESS", "REJECTED"),
     defaultValue: "PENDING"
   },
   transactionId: {
-    type: DataTypes13.STRING,
+    type: DataTypes15.STRING,
     // Admin jab payment karega tab fill karega
     allowNull: true
   },
   remarks: {
-    type: DataTypes13.STRING,
+    type: DataTypes15.STRING,
     allowNull: true
   }
 }, {
@@ -2482,22 +2793,36 @@ createPayment.post("/", authenticateToken, async (req, res) => {
     if (!phone || courseIds.length === 0 || !courseIds.every((id) => /^\d{1,9}$/.test(id))) {
       return res.status(400).json({ error: "Services and phone are required" });
     }
-    const services = await courses_modal_default.findAll({ where: { id: courseIds }, attributes: ["id", "price"] });
+    const services = await courses_modal_default.findAll({ where: { id: courseIds }, attributes: ["id", "course_name", "price"], include: [withRates] });
     if (services.length !== courseIds.length) {
       return res.status(409).json({ error: "A service in your cart is no longer available. Please update your cart." });
     }
-    const total_amount = services.reduce((sum, s) => sum + Number(s.price), 0);
+    const lines = services.map((service) => ({ service, chosen: priceFor(service, req.body.rateIds?.[service.id]) }));
+    const missing = lines.find((l) => !l.chosen);
+    if (missing) {
+      return res.status(409).json({ error: `Choose a rate for ${missing.service.course_name} in your cart.` });
+    }
+    const total_amount = lines.reduce((sum, l) => sum + l.chosen.price, 0);
     if (!(total_amount > 0)) {
       return res.status(409).json({ error: "This booking cannot be paid online. Please contact us." });
     }
     if (Number(req.body.total_amount) !== total_amount) {
       return res.status(409).json({ error: "The price has changed. Please refresh the page and check the new total." });
     }
-    const paymentRecord = await Payment_modal_default.create({
-      userId,
-      total_amount,
-      courseIds,
-      status: "PENDING"
+    const paymentRecord = await sequelize_default.transaction(async (transaction) => {
+      const payment = await Payment_modal_default.create({
+        userId,
+        total_amount,
+        courseIds,
+        status: "PENDING"
+      }, { transaction });
+      await PaymentRate.bulkCreate(lines.map(({ service, chosen }) => ({
+        payment_id: payment.id,
+        course_id: service.id,
+        label: chosen.rate?.label ?? null,
+        price: chosen.price
+      })), { transaction });
+      return payment;
     });
     const request = {
       order_amount: total_amount,
@@ -2564,6 +2889,7 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
     if (!isAdmin && order.userId !== req.user.userId) {
       return res.status(403).json({ success: false, message: "Unauthorized" });
     }
+    const [{ ordered_courses }] = await ordersWithPaidRates([order]);
     const totalAmount = Number(order.totalAmount ?? 0);
     const GST_RATE = 0.18;
     const baseAmount = Math.round(totalAmount / (1 + GST_RATE));
@@ -2579,9 +2905,10 @@ getOrderForInvoice.get("/:orderId", authenticateToken, async (req, res) => {
           email: order.user?.email ?? "",
           phone: order.user?.phone ?? ""
         },
-        ordered_courses: (order.ordered_courses ?? []).map((c) => ({
+        ordered_courses: (ordered_courses ?? []).map((c) => ({
           id: c.id,
           course_name: c.course_name,
+          rate_label: c.rate_label ?? null,
           price: Number(c.price),
           category_id: c.category_id
         })),
@@ -2685,10 +3012,15 @@ var include = (detail) => [
   }
 ];
 var statusOf = (order, booking) => isOldOrder(order) ? "closed" : order.status === "cancelled" ? "cancelled" : booking?.status ?? "needs_schedule";
-function present(order, viewer) {
+async function presentAll(orders, viewer) {
+  const services = orders.map((o) => o.ordered_courses.map((s) => s.toJSON()));
+  await applyPaidRates(orders.map((o, i) => [o.payment_id, services[i]]));
+  return orders.map((o, i) => present(o, services[i], viewer));
+}
+function present(order, orderedServices, viewer) {
   const b = order.booking;
   const forEmployee = viewer.role === "employee" && order.userId !== viewer.userId;
-  const services = order.ordered_courses.map((s) => ({
+  const services = orderedServices.map((s) => ({
     id: s.id,
     course_name: s.course_name,
     description: s.description,
@@ -2696,6 +3028,7 @@ function present(order, viewer) {
     duration: s.duration,
     lesson: s.lesson,
     category_id: s.category_id,
+    rate_label: s.rate_label ?? null,
     ...forEmployee ? {} : { price: s.price }
   }));
   const shared = {
@@ -2739,7 +3072,7 @@ async function listBookings(viewer, scope) {
     all: {}
   }[scope];
   const orders = await order_default.findAll({ where, include: include(false), order: [["created_at", "DESC"]] });
-  return orders.map((o) => present(o, viewer));
+  return presentAll(orders, viewer);
 }
 var parseId = (value) => {
   if (!/^\d{1,9}$/.test(String(value))) throw new BookingError(404, "Booking not found");
@@ -2749,7 +3082,7 @@ var canView = (viewer, order, booking) => viewer.role === "admin" || order.userI
 async function getBooking(viewer, id) {
   const order = await order_default.findByPk(parseId(id), { include: include(true) });
   if (!order || !canView(viewer, order, order.booking)) throw new BookingError(404, "Booking not found");
-  return present(order, viewer);
+  return (await presentAll([order], viewer))[0];
 }
 function changeBooking(viewer, id, as, work) {
   const orderId = parseId(id);
@@ -2804,6 +3137,16 @@ bookings.put("/:orderId/visit", handle(async (req, res) => {
   });
   res.json({ success: true });
 }));
+bookings.put("/:orderId/cancel", handle(async (req, res) => {
+  await changeBooking(req.user, req.params.orderId, "owner", async ({ booking, moveTo }) => {
+    if (!["needs_schedule", "requested", "confirmed"].includes(booking.status)) {
+      throw new BookingError(409, "This booking can no longer be cancelled here. Please call us.");
+    }
+    await moveTo("cancelled");
+  });
+  notifyBooking("cancelled", Number(req.params.orderId), "customer");
+  res.json({ success: true });
+}));
 bookings.put("/:orderId/confirm", allowRoles("admin"), handle(async (req, res) => {
   const when = readDateAndSlot(req.body, 0);
   await changeBooking(req.user, req.params.orderId, "admin", async ({ booking, moveTo, transaction }) => {
@@ -2841,6 +3184,8 @@ bookings.patch("/:orderId/status", allowRoles("admin", "employee"), handle(async
     }
     await moveTo(status2);
   });
+  if (status2 === "completed") notifyBooking("completed", Number(req.params.orderId));
+  if (status2 === "cancelled") notifyBooking("cancelled", Number(req.params.orderId), "admin");
   res.json({ success: true });
 }));
 var checkCanAddPhoto = async (booking, kind, transaction) => {
@@ -2889,7 +3234,7 @@ var bookings_default = bookings;
 
 // src/Router/Booking/employees.js
 import { Router as Router44 } from "express";
-import { Op as Op3 } from "sequelize";
+import { Op as Op4 } from "sequelize";
 var employees = Router44();
 employees.use(authenticateToken, allowRoles("admin"));
 employees.get("/", handle(async (_req, res) => {
@@ -2913,7 +3258,7 @@ employees.patch("/:userId", handle(async (req, res) => {
     if (user2.role === "admin") throw new BookingError(409, "An admin account cannot be changed here");
     if (role === "user") {
       const open = await Booking.count({
-        where: { employeeUserId: user2.userId, status: { [Op3.in]: ["confirmed", "on_the_way", "in_progress"] } },
+        where: { employeeUserId: user2.userId, status: { [Op4.in]: ["confirmed", "on_the_way", "in_progress"] } },
         transaction
       });
       if (open) throw new BookingError(409, `Assign their ${open} open job(s) to someone else first`);
@@ -2947,6 +3292,30 @@ switchUser.post("/:userId", authenticateToken, allowRoles("admin"), async (req, 
   }
 });
 var switchUser_default = switchUser;
+
+// src/Router/Notification/notifications.js
+import { Router as Router46 } from "express";
+var notifications = Router46();
+notifications.use(authenticateToken, allowRoles("admin"));
+notifications.get("/", handle(async (_req, res) => {
+  const [list, unread] = await Promise.all([
+    Notification.findAll({ order: [["id", "DESC"]], limit: 100 }),
+    Notification.count({ where: { read_at: null } })
+  ]);
+  res.json({ success: true, notifications: list, unread, phone: notifyPhone(), whatsappReady: whatsappReady() });
+}));
+notifications.post("/read", handle(async (_req, res) => {
+  await Notification.update({ read_at: /* @__PURE__ */ new Date() }, { where: { read_at: null } });
+  res.json({ success: true });
+}));
+notifications.post("/:id/send", handle(async (req, res) => {
+  if (!whatsappReady()) throw new BookingError(409, "WhatsApp is not set up on the server yet");
+  const row = /^\d{1,9}$/.test(req.params.id) ? await resend(Number(req.params.id)) : null;
+  if (!row) throw new BookingError(409, "This message was already sent");
+  if (row.status !== "sent") throw new BookingError(502, `WhatsApp did not accept it: ${row.error}`);
+  res.json({ success: true });
+}));
+var notifications_default = notifications;
 
 // src/server.js
 var app = express();
@@ -3105,6 +3474,7 @@ app.use("/invoice", getOrderForInvoice_default);
 app.use("/bookings", bookings_default);
 app.use("/employees", employees_default);
 app.use("/switch-user", switchUser_default);
+app.use("/notifications", notifications_default);
 app.use("/checkout", createPayment_default);
 app.use("/payment/verify", verifyPayment_default);
 app.use("/get-payment", getPayment_default);
@@ -3153,6 +3523,7 @@ async function runBackgroundTasks(retryCount = 0) {
     } catch (syncErr) {
       console.error("\u26A0\uFE0F  Model sync warning:", syncErr.message);
     }
+    startNotificationRetries();
     try {
       await seedAdmin();
     } catch (_) {

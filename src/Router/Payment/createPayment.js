@@ -1,6 +1,9 @@
 import { Router } from "express";
 import Payment from "../../Modal/Payment.modal.js";
 import Courses from "../../Modal/courses.modal.js";
+import sequelize from "../../DB/sequelize.js";
+import { PaymentRate } from "../../Modal/Rate.modal.js";
+import { priceFor, withRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { Cashfree } from "../../../config/cashfree.js";
 
@@ -18,11 +21,17 @@ createPayment.post("/", authenticateToken, async (req, res) => {
     }
 
     // The amount always comes from our own prices, never from the browser.
-    const services = await Courses.findAll({ where: { id: courseIds }, attributes: ["id", "price"] });
+    const services = await Courses.findAll({ where: { id: courseIds }, attributes: ["id", "course_name", "price"], include: [withRates] });
     if (services.length !== courseIds.length) {
       return res.status(409).json({ error: "A service in your cart is no longer available. Please update your cart." });
     }
-    const total_amount = services.reduce((sum, s) => sum + Number(s.price), 0);
+    // rateIds: { [service id]: chosen rate id }, for services that have several rates.
+    const lines = services.map((service) => ({ service, chosen: priceFor(service, req.body.rateIds?.[service.id]) }));
+    const missing = lines.find((l) => !l.chosen);
+    if (missing) {
+      return res.status(409).json({ error: `Choose a rate for ${missing.service.course_name} in your cart.` });
+    }
+    const total_amount = lines.reduce((sum, l) => sum + l.chosen.price, 0);
     if (!(total_amount > 0)) {
       return res.status(409).json({ error: "This booking cannot be paid online. Please contact us." });
     }
@@ -31,11 +40,20 @@ createPayment.post("/", authenticateToken, async (req, res) => {
       return res.status(409).json({ error: "The price has changed. Please refresh the page and check the new total." });
     }
 
-    const paymentRecord = await Payment.create({
-      userId,
-      total_amount,
-      courseIds,
-      status: "PENDING",
+    const paymentRecord = await sequelize.transaction(async (transaction) => {
+      const payment = await Payment.create({
+        userId,
+        total_amount,
+        courseIds,
+        status: "PENDING",
+      }, { transaction });
+      await PaymentRate.bulkCreate(lines.map(({ service, chosen }) => ({
+        payment_id: payment.id,
+        course_id: service.id,
+        label: chosen.rate?.label ?? null,
+        price: chosen.price,
+      })), { transaction });
+      return payment;
     });
 
     const request = {

@@ -6,6 +6,7 @@ import { BookingPhoto, User } from "../../Modal/index.js";
 import {
     BookingError, changeBooking, getBooking, listBookings, readDateAndSlot, readVisit,
 } from "../../service/bookingService.js";
+import { notifyBooking } from "../../service/notificationService.js";
 import { handle } from "./handle.js";
 
 const bookings = Router();
@@ -31,6 +32,18 @@ bookings.put("/:orderId/visit", handle(async (req, res) => {
         }
         await moveTo("requested", { ...visit, employeeUserId: null });
     });
+    res.json({ success: true });
+}));
+
+// Customer cancels before the employee sets out. Refunds are handled by the admin.
+bookings.put("/:orderId/cancel", handle(async (req, res) => {
+    await changeBooking(req.user, req.params.orderId, "owner", async ({ booking, moveTo }) => {
+        if (!["needs_schedule", "requested", "confirmed"].includes(booking.status)) {
+            throw new BookingError(409, "This booking can no longer be cancelled here. Please call us.");
+        }
+        await moveTo("cancelled");
+    });
+    notifyBooking("cancelled", Number(req.params.orderId), "customer");
     res.json({ success: true });
 }));
 
@@ -76,6 +89,8 @@ bookings.patch("/:orderId/status", allowRoles("admin", "employee"), handle(async
         }
         await moveTo(status);
     });
+    if (status === "completed") notifyBooking("completed", Number(req.params.orderId));
+    if (status === "cancelled") notifyBooking("cancelled", Number(req.params.orderId), "admin");
     res.json({ success: true });
 }));
 

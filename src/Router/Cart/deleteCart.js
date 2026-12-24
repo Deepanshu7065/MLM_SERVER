@@ -1,5 +1,6 @@
 import { Router } from "express";
 import CartItem from "../../Modal/Cart.modal.js";
+import { CartRate } from "../../Modal/Rate.modal.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
 
@@ -16,6 +17,8 @@ deleteCart.delete("/:course_id", authenticateToken, async (req, res) => {
                 userId: userIdFromToken
             }
         });
+
+        await CartRate.destroy({ where: { course_id, userId: userIdFromToken } });
 
         if (!deleted) {
             return res.status(404).json({ message: "Cart item not found" });
