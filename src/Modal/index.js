@@ -10,6 +10,7 @@ import Commission from "./Commission.modal.js";
 import { Booking, BookingEvent, BookingPhoto } from "./Booking.modal.js";
 import { Notification } from "./Notification.modal.js";
 import { NotificationMessage } from "./NotificationMessage.modal.js";
+import { AdminPushSubscription } from "./AdminPushSubscription.modal.js";
 import { CartRate, PaymentRate, ServiceRate } from "./Rate.modal.js";
 
 // ---- Existing associations (unchanged) ----
@@ -101,8 +102,10 @@ Courses.hasMany(ServiceRate, { foreignKey: "course_id", as: "rates", constraints
 Notification.hasMany(NotificationMessage, { foreignKey: "notificationId", as: "messages", constraints: false });
 NotificationMessage.belongsTo(Notification, { foreignKey: "notificationId", as: "notification", constraints: false });
 
+AdminPushSubscription.belongsTo(User, { foreignKey: "user_id", as: "user", constraints: false });
+
 export {
     User, Courses, Payment, Order, OrderCourses, CartItem, Wallet, Commission,
     Booking, BookingEvent, BookingPhoto,
-    ServiceRate, CartRate, PaymentRate, Notification, NotificationMessage,
+    ServiceRate, CartRate, PaymentRate, Notification, NotificationMessage, AdminPushSubscription,
 };

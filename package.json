@@ -7,6 +7,8 @@
     "dev": "nodemon -r dotenv/config src/server.js dotenv_config_path=.env",
     "build": "node build.js",
     "start": "node dist/server.js",
+    "test:whatsapp": "node utils/testWhatsapp.js",
+    "test:telegram": "node utils/testTelegram.js",
     "docker:dev": "docker compose up",
     "docker:build": "docker compose up --build",
     "docker:down": "docker compose down",
@@ -36,7 +38,8 @@
     "razorpay": "^2.9.6",
     "resend": "^6.39.0",
     "sequelize": "^6.37.7",
-    "socket.io": "^4.8.3"
+    "socket.io": "^4.8.3",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

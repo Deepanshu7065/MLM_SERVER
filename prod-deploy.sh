@@ -67,7 +67,6 @@ fi
 # ==========================================
 # 2. TEST SSH CONNECTION
 # ==========================================
-nl -ba prod-deploy.sh | sed -n '60,75p'
 echo "[1/5] Connecting using SSH key..."
 
 ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
@@ -98,6 +97,36 @@ rsync -avz \
     -e "ssh -i $SSH_KEY_PATH -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new" \
     "$PROJECT_DIR/" \
     "$SSH_TARGET:$REMOTE_DIR/"
+
+# ==========================================
+# COPY NOTIFICATION KEYS TO THE SERVER .env
+# ==========================================
+# Only these names are copied, and only when the server has no value for them yet.
+# Everything else in the server .env (database, Cashfree, ...) is never touched.
+# To change a key later, edit the .env on the server itself.
+
+ENV_NAMES="VAPID_PUBLIC_KEY|VAPID_PRIVATE_KEY|VAPID_SUBJECT"
+ENV_NAMES="$ENV_NAMES|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|NOTIFICATION_CHANNEL"
+ENV_NAMES="$ENV_NAMES|WHATSAPP_TOKEN|WHATSAPP_PHONE_NUMBER_ID|WHATSAPP_TEMPLATE|WHATSAPP_TEMPLATE_LANG|NOTIFY_PHONE"
+
+if [ -f "$PROJECT_DIR/.env" ]; then
+    echo "Copying new notification keys to the server .env..."
+    # The values go through the encrypted connection's input, so they are not shown in any command.
+    { grep -E "^($ENV_NAMES)=.+" "$PROJECT_DIR/.env" || true; } |
+        ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "
+            set -eu
+            cd '$REMOTE_DIR'
+            touch .env
+            saved=no
+            while IFS= read -r line; do
+                name=\${line%%=*}
+                if grep -qE \"^\$name=.+\" .env; then continue; fi
+                if [ \$saved = no ]; then (umask 077; cp .env .env.before-deploy); saved=yes; fi
+                printf '\n%s\n' \"\$line\" >> .env
+                echo \"  added \$name\"
+            done
+        "
+fi
 
 # ==========================================
 # 5. INSTALL AND RESTART APPLICATION

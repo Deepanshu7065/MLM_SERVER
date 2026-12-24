@@ -407,7 +407,8 @@ var NotificationMessage = sequelize_default.define("notification_messages", {
   id: { type: DataTypes11.INTEGER, primaryKey: true, autoIncrement: true },
   notificationId: { type: DataTypes11.INTEGER, allowNull: false },
   phone: { type: DataTypes11.STRING(20), allowNull: false },
-  // off: WhatsApp was not set up. pending: waiting to be sent, or sent again.
+  // see service/notificationChannels.js
+  // off: that channel was not set up. pending: waiting to be sent, or sent again.
   status: { type: DataTypes11.STRING(10), allowNull: false, defaultValue: "pending" },
   // pending | sending | sent | failed | off
   attempts: { type: DataTypes11.INTEGER, allowNull: false, defaultValue: 0 },
@@ -422,30 +423,47 @@ var NotificationMessage = sequelize_default.define("notification_messages", {
   indexes: [{ unique: true, fields: ["notificationId", "phone"] }, { fields: ["status"] }]
 });
 
-// src/Modal/Rate.modal.js
+// src/Modal/AdminPushSubscription.modal.js
 import { DataTypes as DataTypes12 } from "sequelize";
-var ServiceRate = sequelize_default.define("service_rates", {
+var AdminPushSubscription = sequelize_default.define("admin_push_subscriptions", {
   id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: true },
-  course_id: { type: DataTypes12.INTEGER, allowNull: false },
-  label: { type: DataTypes12.STRING(60), allowNull: false },
-  price: { type: DataTypes12.INTEGER, allowNull: false },
+  user_id: { type: DataTypes12.INTEGER, allowNull: false },
+  // Users.id
+  endpoint: { type: DataTypes12.STRING(1e3), allowNull: false },
+  p256dh: { type: DataTypes12.STRING(200), allowNull: false },
+  auth: { type: DataTypes12.STRING(100), allowNull: false }
+}, {
+  timestamps: true,
+  createdAt: "created_at",
+  updatedAt: "updated_at",
+  tableName: "admin_push_subscriptions",
+  indexes: [{ unique: true, fields: ["endpoint"] }, { fields: ["user_id"] }]
+});
+
+// src/Modal/Rate.modal.js
+import { DataTypes as DataTypes13 } from "sequelize";
+var ServiceRate = sequelize_default.define("service_rates", {
+  id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: true },
+  course_id: { type: DataTypes13.INTEGER, allowNull: false },
+  label: { type: DataTypes13.STRING(60), allowNull: false },
+  price: { type: DataTypes13.INTEGER, allowNull: false },
   // rupees, including GST
-  position: { type: DataTypes12.INTEGER, allowNull: false, defaultValue: 0 }
+  position: { type: DataTypes13.INTEGER, allowNull: false, defaultValue: 0 }
 }, {
   timestamps: false,
   tableName: "service_rates",
   indexes: [{ fields: ["course_id"] }]
 });
 var CartRate = sequelize_default.define("cart_rates", {
-  userId: { type: DataTypes12.STRING, primaryKey: true, field: "userId" },
-  course_id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: false },
-  rate_id: { type: DataTypes12.INTEGER, allowNull: false }
+  userId: { type: DataTypes13.STRING, primaryKey: true, field: "userId" },
+  course_id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: false },
+  rate_id: { type: DataTypes13.INTEGER, allowNull: false }
 }, { timestamps: false, tableName: "cart_rates" });
 var PaymentRate = sequelize_default.define("payment_rates", {
-  payment_id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: false },
-  course_id: { type: DataTypes12.INTEGER, primaryKey: true, autoIncrement: false },
-  label: DataTypes12.STRING(60),
-  price: { type: DataTypes12.INTEGER, allowNull: false }
+  payment_id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: false },
+  course_id: { type: DataTypes13.INTEGER, primaryKey: true, autoIncrement: false },
+  label: DataTypes13.STRING(60),
+  price: { type: DataTypes13.INTEGER, allowNull: false }
 }, { timestamps: false, tableName: "payment_rates" });
 
 // src/Modal/index.js
@@ -529,6 +547,7 @@ Booking.hasMany(BookingPhoto, { foreignKey: "orderId", as: "photos", constraints
 courses_modal_default.hasMany(ServiceRate, { foreignKey: "course_id", as: "rates", constraints: false });
 Notification.hasMany(NotificationMessage, { foreignKey: "notificationId", as: "messages", constraints: false });
 NotificationMessage.belongsTo(Notification, { foreignKey: "notificationId", as: "notification", constraints: false });
+AdminPushSubscription.belongsTo(User_modal_default, { foreignKey: "user_id", as: "user", constraints: false });
 
 // utils/seedAdmin.js
 import bcrypt from "bcryptjs";
@@ -771,11 +790,11 @@ verifyCode.post("/", async (req, res) => {
     if (storedOtp !== String(code)) return res.status(401).json({ success: false, error: "Invalid OTP" });
     await redisClient_default.del(key);
     const user2 = await User_modal_default.findOne({ where: { email } });
-    const token = jwt.sign(user2.toJSON(), process.env.JWT_SECRET, { expiresIn: "2d" });
+    const token2 = jwt.sign(user2.toJSON(), process.env.JWT_SECRET, { expiresIn: "2d" });
     return res.json({
       success: true,
       message: "OTP verified",
-      token,
+      token: token2,
       user: {
         id: user2.id,
         userId: user2.userId,
@@ -845,14 +864,14 @@ createUser.post("/", async (req, res) => {
       ref_by_id
     });
     await Wallet_modal_default.create({ userId: user2.userId, balance: 0 });
-    const token = jwt2.sign(
+    const token2 = jwt2.sign(
       { id: user2.id, userId: user2.userId, email: user2.email },
       process.env.JWT_SECRET,
       { expiresIn: "2d" }
     );
     res.status(201).json({
       success: true,
-      token,
+      token: token2,
       user: {
         id: user2.id,
         name: user2.name,
@@ -904,12 +923,12 @@ verifyPassword.post("/", async (req, res) => {
     if (!user2) return res.status(404).json({ error: "User not found" });
     const valid = await bcrypt3.compare(password, user2.password);
     if (!valid) return res.status(401).json({ error: "Invalid password" });
-    const token = jwt3.sign(
+    const token2 = jwt3.sign(
       { id: user2.id, userId: user2.userId, email: user2.email },
       process.env.JWT_SECRET,
       { expiresIn: "6d" }
     );
-    res.json({ token });
+    res.json({ token: token2 });
   } catch (err) {
     res.status(500).json({ error: "Server error" });
   }
@@ -931,8 +950,8 @@ var authenticateToken = async (req, res, next) => {
     if (parts.length !== 2 || parts[0] !== "Bearer") {
       return res.status(401).json({ error: "Invalid token format" });
     }
-    const token = parts[1];
-    const decoded = jwt4.verify(token, process.env.JWT_SECRET);
+    const token2 = parts[1];
+    const decoded = jwt4.verify(token2, process.env.JWT_SECRET);
     const user2 = await User_modal_default.findByPk(decoded.id, {
       attributes: [
         "id",
@@ -1094,12 +1113,12 @@ verifyForgetOtp.post("/", async (req, res) => {
     const user2 = await User_modal_default.findOne({ where: { email } });
     if (!user2) return res.status(404).json({ success: false, error: "User not found" });
     await redisClient_default.del(key);
-    const token = jwt5.sign(
+    const token2 = jwt5.sign(
       { id: user2.id, email: user2.email, userId: user2.userId },
       process.env.JWT_SECRET || "mysecretkey",
       { expiresIn: "1h" }
     );
-    return res.json({ success: true, token, message: "OTP verified" });
+    return res.json({ success: true, token: token2, message: "OTP verified" });
   } catch (error) {
     console.error("Verify OTP Error:", error);
     return res.status(500).json({ success: false, error: "Internal server error" });
@@ -1121,11 +1140,11 @@ updatePassword.patch("/", async (req, res) => {
     if (!user2) return res.status(404).json({ success: false, error: "User not found" });
     user2.password = await bcrypt4.hash(confirmPassword, 10);
     await user2.save();
-    const token = jwt6.sign(user2.toJSON(), process.env.JWT_SECRET, { expiresIn: "2d" });
+    const token2 = jwt6.sign(user2.toJSON(), process.env.JWT_SECRET, { expiresIn: "2d" });
     res.status(200).json({
       success: true,
       message: "Password updated successfully",
-      token,
+      token: token2,
       user: {
         name: user2.name,
         email: user2.email,
@@ -1562,15 +1581,15 @@ var cart_default = cartRouter;
 import { Router as Router16 } from "express";
 
 // src/Modal/UserCourse.modal.js
-import { DataTypes as DataTypes13 } from "sequelize";
+import { DataTypes as DataTypes14 } from "sequelize";
 var UserCourse = sequelize_default.define("user_courses", {
   id: {
-    type: DataTypes13.INTEGER,
+    type: DataTypes14.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   user_id: {
-    type: DataTypes13.INTEGER,
+    type: DataTypes14.INTEGER,
     allowNull: false,
     references: {
       model: "Users",
@@ -1578,11 +1597,11 @@ var UserCourse = sequelize_default.define("user_courses", {
     }
   },
   course_id: {
-    type: DataTypes13.INTEGER,
+    type: DataTypes14.INTEGER,
     allowNull: false
   },
   payment_id: {
-    type: DataTypes13.INTEGER,
+    type: DataTypes14.INTEGER,
     allowNull: false
   }
 }, {
@@ -1851,6 +1870,70 @@ var alluser_default = allUser;
 import { Router as Router25 } from "express";
 
 // src/service/notificationService.js
+import { Op as Op4 } from "sequelize";
+
+// src/service/webPush.js
+import webpush from "web-push";
+var env = (name) => (process.env[name] || "").trim();
+var vapidPublicKey = () => env("VAPID_PUBLIC_KEY");
+var pushReady = () => Boolean(env("VAPID_PUBLIC_KEY") && env("VAPID_PRIVATE_KEY") && env("VAPID_SUBJECT"));
+var PushGone = class extends Error {
+};
+var PUSH_HOSTS = [/^(fcm|android)\.googleapis\.com$/, /\.push\.services\.mozilla\.com$/, /\.notify\.windows\.com$/, /\.push\.apple\.com$/];
+function readSubscription(body) {
+  const { endpoint, keys } = body?.subscription ?? body ?? {};
+  const isKey = (v, max) => typeof v === "string" && v.length <= max && /^[A-Za-z0-9_-]+=*$/.test(v);
+  if (typeof endpoint !== "string" || endpoint.length > 1e3 || !isKey(keys?.p256dh, 200) || !isKey(keys?.auth, 100)) return null;
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:" || url.port || !PUSH_HOSTS.some((host) => host.test(url.hostname))) return null;
+  } catch {
+    return null;
+  }
+  return { endpoint, p256dh: keys.p256dh, auth: keys.auth };
+}
+var activeSubscriptions = (where = {}) => AdminPushSubscription.findAll({
+  where,
+  include: [{ model: User_modal_default, as: "user", attributes: ["id"], where: { role: "admin" }, required: true }],
+  order: [["id", "ASC"]]
+});
+var pushSubscriptionIds = async () => (await activeSubscriptions()).map((s) => s.id);
+async function sendPush(subscriptionId, d, orderId) {
+  if (!pushReady()) {
+    console.warn("Browser alert not sent: the VAPID keys are not set");
+    return null;
+  }
+  const [sub] = await activeSubscriptions({ id: subscriptionId });
+  if (!sub) throw new PushGone("This browser is no longer subscribed");
+  const payload = JSON.stringify({
+    title: `${d.title} ${d.booking}`.slice(0, 120),
+    body: [d.services, d.customer, `${d.amount}, visit: ${d.visit}`].join("\n").slice(0, 600),
+    url: orderId ? `/booking/${orderId}` : "/notifications",
+    tag: `${orderId ?? "test"}-${d.title}`.slice(0, 100)
+  });
+  try {
+    const res = await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      payload,
+      {
+        vapidDetails: { subject: env("VAPID_SUBJECT"), publicKey: env("VAPID_PUBLIC_KEY"), privateKey: env("VAPID_PRIVATE_KEY") },
+        TTL: 24 * 60 * 60,
+        // a phone that is off gets it within a day
+        urgency: "high",
+        timeout: 15e3
+      }
+    );
+    return String(res.statusCode);
+  } catch (err) {
+    if (err.statusCode === 404 || err.statusCode === 410) {
+      await sub.destroy();
+      throw new PushGone("This browser is no longer subscribed");
+    }
+    throw new Error(err.statusCode ? `The browser's push service answered ${err.statusCode}` : err.message);
+  }
+}
+
+// src/service/notificationChannels.js
 import { Op as Op3 } from "sequelize";
 
 // src/service/whatsapp.js
@@ -1886,9 +1969,106 @@ async function sendBookingUpdate(phone, d) {
   return body?.messages?.[0]?.id ?? null;
 }
 
+// src/service/telegram.js
+var token = () => (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+var telegramChats = () => [...new Set((process.env.TELEGRAM_CHAT_ID || "").split(",").map((id) => id.trim()).filter((id) => /^-?\d{1,16}$/.test(id)))];
+var telegramReady = () => Boolean(token() && telegramChats().length);
+var oneLine2 = (value) => String(value || "-").replace(/\s+/g, " ").trim().slice(0, 200);
+var HINTS = {
+  401: "Telegram did not accept TELEGRAM_BOT_TOKEN",
+  404: "Telegram did not accept TELEGRAM_BOT_TOKEN"
+};
+async function sendTelegramUpdate(chatId, d) {
+  if (!token()) {
+    console.warn("Telegram message not sent: TELEGRAM_BOT_TOKEN is not set");
+    return null;
+  }
+  const title = oneLine2(d.title);
+  const text2 = [
+    title,
+    `Booking: ${oneLine2(d.booking)}`,
+    `Customer: ${oneLine2(d.customer)}`,
+    `Service: ${oneLine2(d.services)}`,
+    `Amount: ${oneLine2(d.amount)}`,
+    `Visit: ${oneLine2(d.visit)}`
+  ].join("\n");
+  let res;
+  try {
+    res = await fetch(`https://api.telegram.org/bot${token()}/sendMessage`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15e3),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: text2,
+        entities: [{ type: "bold", offset: 0, length: title.length }],
+        link_preview_options: { is_disabled: true }
+      })
+    });
+  } catch (err) {
+    throw new Error(String(err.message).replaceAll(token(), "***"));
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.ok) throw new Error(HINTS[res.status] || body?.description || `Telegram answered ${res.status}`);
+  return String(body.result?.message_id ?? "");
+}
+
+// src/service/notificationChannels.js
+var TELEGRAM = "tg:";
+var PUSH = "push:";
+var CHANNELS = {
+  whatsapp: { label: "WhatsApp", ready: whatsappReady, keys: "WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID" },
+  telegram: { label: "Telegram", ready: telegramReady, keys: "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID" },
+  push: { label: "Browser alerts", ready: pushReady, keys: "VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT" }
+};
+function channels() {
+  const value = (process.env.NOTIFICATION_CHANNEL || "").toLowerCase();
+  const chosen = value.replace("both", "whatsapp,telegram").replace("all", "whatsapp,telegram,push").split(",").map((c) => c.trim());
+  const known = Object.keys(CHANNELS).filter((c) => chosen.includes(c));
+  if (known.length) return known;
+  return [whatsappReady() ? "whatsapp" : "telegram", ...pushReady() ? ["push"] : []];
+}
+var channelOf = (recipient) => recipient.startsWith(TELEGRAM) ? "telegram" : recipient.startsWith(PUSH) ? "push" : "whatsapp";
+var recipientLabel = (recipient) => {
+  const channel = channelOf(recipient);
+  return channel === "whatsapp" ? `+${recipient}` : CHANNELS[channel].label;
+};
+var recipientReady = (recipient) => CHANNELS[channelOf(recipient)].ready();
+var channelStatus = () => channels().map((name) => ({ name, ready: CHANNELS[name].ready() }));
+var anyChannelReady = () => channelStatus().some((c) => c.ready);
+async function recipients() {
+  const list = [];
+  for (const channel of channels()) {
+    if (channel === "whatsapp") list.push(...notifyPhones());
+    if (channel === "telegram") list.push(...telegramReady() ? telegramChats().map((id) => TELEGRAM + id) : [TELEGRAM]);
+    if (channel === "push" && pushReady()) list.push(...(await pushSubscriptionIds()).map((id) => PUSH + id));
+  }
+  return list;
+}
+function sendTo(recipient, details, orderId) {
+  const channel = channelOf(recipient);
+  if (channel === "telegram") return sendTelegramUpdate(recipient.slice(TELEGRAM.length), details);
+  if (channel === "push") return sendPush(Number(recipient.slice(PUSH.length)), details, orderId);
+  return sendBookingUpdate(recipient, details);
+}
+function sendableWhere() {
+  const any = [];
+  if (telegramReady()) any.push({ phone: { [Op3.startsWith]: TELEGRAM } });
+  if (pushReady()) any.push({ phone: { [Op3.startsWith]: PUSH } });
+  if (whatsappReady()) any.push({ phone: { [Op3.notLike]: "%:%" } });
+  return any.length ? { [Op3.or]: any } : null;
+}
+function warnIfNotReady() {
+  for (const name of channels()) {
+    const { label, ready, keys } = CHANNELS[name];
+    if (!ready()) console.warn(`${label} booking messages are off: set ${keys} in .env`);
+  }
+}
+
 // src/service/notificationService.js
 var MAX_ATTEMPTS = 5;
 var RETRY_EVERY_MS = 2 * 6e4;
+var NOBODY = "-";
 var TITLES = { booked: "New booking", completed: "Booking completed", cancelled: "Booking cancelled" };
 var SLOT_LABEL = {
   "09:00-11:00": "9 AM to 11 AM",
@@ -1921,36 +2101,37 @@ async function notifyBooking(event, orderId, by) {
       amount: `Rs ${Number(order.totalAmount).toLocaleString("en-IN")}`,
       visit: visitText(order.booking)
     };
-    const phones = notifyPhones();
-    const status2 = whatsappReady() ? "pending" : "off";
+    const to = (await recipients()).map((phone2) => ({ phone: phone2, status: recipientReady(phone2) ? "pending" : "off" }));
     const created = await sequelize_default.transaction(async (transaction) => {
       const [row, isNew] = await Notification.findOrCreate({
         where: { orderId: order.orderId, event },
-        defaults: { phone: phones[0], details, status: status2 },
+        defaults: { phone: to[0]?.phone ?? NOBODY, details, status: to[0]?.status ?? "off" },
         transaction
       });
       if (!isNew) return [];
       return NotificationMessage.bulkCreate(
-        phones.map((to) => ({ notificationId: row.id, phone: to, status: status2 })),
+        to.map((message) => ({ notificationId: row.id, ...message })),
         { transaction }
       );
     });
-    await Promise.all(created.map((message) => deliver(message.id)));
+    warnIfNotReady();
+    await Promise.all(created.map((message) => deliver(message)));
   } catch (err) {
     console.error("Notification error:", err.message);
   }
 }
-async function deliver(id) {
-  if (!whatsappReady()) return;
+async function deliver({ id, phone }) {
+  if (!recipientReady(phone)) return;
   const [claimed] = await NotificationMessage.update({ status: "sending" }, { where: { id, status: "pending" } });
   if (!claimed) return;
   const row = await NotificationMessage.findByPk(id, { include: [{ model: Notification, as: "notification" }] });
   const attempts = row.attempts + 1;
   try {
-    const message_id = await sendBookingUpdate(row.phone, row.notification.details);
+    const message_id = await sendTo(row.phone, row.notification.details, row.notification.orderId);
     await row.update({ status: "sent", attempts, message_id, sent_at: /* @__PURE__ */ new Date(), error: null });
   } catch (err) {
-    console.error(`WhatsApp message for booking #${row.notification.orderId} failed:`, err.message);
+    if (err instanceof PushGone) return row.destroy();
+    console.error(`Message for booking #${row.notification.orderId} failed:`, err.message);
     await row.update({
       status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
       attempts,
@@ -1959,18 +2140,21 @@ async function deliver(id) {
   }
 }
 function overallStatus(messages) {
+  if (!messages.length) return "off";
   return ["failed", "off", "pending", "sending"].find((s) => messages.some((m) => m.status === s)) ?? "sent";
 }
 async function resend(notificationId) {
   if (!await Notification.count({ where: { id: notificationId } })) return null;
   const waiting = { notificationId, status: ["failed", "off", "pending"] };
-  if (!await NotificationMessage.count({ where: waiting })) return null;
-  const phones = notifyPhones();
-  await NotificationMessage.destroy({ where: { ...waiting, phone: { [Op3.notIn]: phones } } });
-  await NotificationMessage.bulkCreate(phones.map((phone) => ({ notificationId, phone })), { ignoreDuplicates: true });
-  await NotificationMessage.update({ status: "pending", attempts: 0, error: null }, { where: waiting });
-  const rows = await NotificationMessage.findAll({ where: { notificationId, status: "pending" }, attributes: ["id"] });
-  await Promise.all(rows.map((row) => deliver(row.id)));
+  const total = await NotificationMessage.count({ where: { notificationId } });
+  if (total && !await NotificationMessage.count({ where: waiting })) return null;
+  const phones = await recipients();
+  await NotificationMessage.destroy({ where: { ...waiting, phone: { [Op4.notIn]: phones } } });
+  await NotificationMessage.bulkCreate(phones.map((phone) => ({ notificationId, phone, status: "off" })), { ignoreDuplicates: true });
+  const ready = phones.filter(recipientReady);
+  await NotificationMessage.update({ status: "pending", attempts: 0, error: null }, { where: { ...waiting, phone: ready } });
+  const rows = await NotificationMessage.findAll({ where: { notificationId, status: "pending" }, attributes: ["id", "phone"] });
+  await Promise.all(rows.map((row) => deliver(row)));
   return NotificationMessage.findAll({ where: { notificationId }, order: [["id", "ASC"]] });
 }
 async function addMissingMessages() {
@@ -1978,20 +2162,22 @@ async function addMissingMessages() {
         INSERT INTO notification_messages ("notificationId", phone, status, attempts, error, message_id, sent_at, created_at, updated_at)
         SELECT n.id, n.phone, n.status, n.attempts, n.error, n.message_id, n.sent_at, n.created_at, n.updated_at
         FROM notifications n
-        WHERE NOT EXISTS (SELECT 1 FROM notification_messages m WHERE m."notificationId" = n.id)
+        WHERE n.phone <> '-' AND NOT EXISTS (SELECT 1 FROM notification_messages m WHERE m."notificationId" = n.id)
         ON CONFLICT DO NOTHING`);
 }
 function startNotificationRetries() {
+  warnIfNotReady();
   addMissingMessages().catch((err) => console.error("Notification upgrade error:", err.message));
   const run = async () => {
-    if (!whatsappReady()) return;
+    const sendable = sendableWhere();
+    if (!sendable) return;
     try {
       await NotificationMessage.update(
         { status: "pending" },
-        { where: { status: "sending", updated_at: { [Op3.lt]: new Date(Date.now() - 5 * 6e4) } } }
+        { where: { status: "sending", updated_at: { [Op4.lt]: new Date(Date.now() - 5 * 6e4) } } }
       );
-      const waiting = await NotificationMessage.findAll({ where: { status: "pending" }, attributes: ["id"], order: [["id", "ASC"]], limit: 20 });
-      for (const { id } of waiting) await deliver(id);
+      const waiting = await NotificationMessage.findAll({ where: { status: "pending", ...sendable }, attributes: ["id", "phone"], order: [["id", "ASC"]], limit: 20 });
+      for (const message of waiting) await deliver(message);
     } catch (err) {
       console.error("Notification retry error:", err.message);
     }
@@ -2379,23 +2565,23 @@ var adminWallet_default = adminWalletRouter;
 import { Router as Router29 } from "express";
 
 // src/Modal/Contact.modal.js
-import { DataTypes as DataTypes14 } from "sequelize";
+import { DataTypes as DataTypes15 } from "sequelize";
 var Contact = sequelize_default.define("contacts", {
   ticket_id: {
-    type: DataTypes14.INTEGER,
+    type: DataTypes15.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes14.STRING,
+    type: DataTypes15.STRING,
     allowNull: false
   },
   subject: {
-    type: DataTypes14.STRING,
+    type: DataTypes15.STRING,
     allowNull: false
   },
   status: {
-    type: DataTypes14.ENUM("open", "closed"),
+    type: DataTypes15.ENUM("open", "closed"),
     defaultValue: "open"
   }
 }, {
@@ -2444,23 +2630,23 @@ var updateTicket_default = updateTicketStatus;
 import { Router as Router31 } from "express";
 
 // src/Modal/TicketMessage.modal.js
-import { DataTypes as DataTypes15 } from "sequelize";
+import { DataTypes as DataTypes16 } from "sequelize";
 var TicketMessage = sequelize_default.define("ticket_messages", {
   id: {
-    type: DataTypes15.INTEGER,
+    type: DataTypes16.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   ticket_id: {
-    type: DataTypes15.INTEGER,
+    type: DataTypes16.INTEGER,
     allowNull: false
   },
   senderId: {
-    type: DataTypes15.STRING,
+    type: DataTypes16.STRING,
     allowNull: false
   },
   message: {
-    type: DataTypes15.TEXT,
+    type: DataTypes16.TEXT,
     allowNull: false
   }
 }, {
@@ -2697,32 +2883,32 @@ var webhookPayment_default = webhookPayment;
 import { Router as Router37 } from "express";
 
 // src/Modal/Withdraw.modal.js
-import { DataTypes as DataTypes16 } from "sequelize";
+import { DataTypes as DataTypes17 } from "sequelize";
 var Withdrawal = sequelize_default.define("withdrawals", {
   id: {
-    type: DataTypes16.INTEGER,
+    type: DataTypes17.INTEGER,
     primaryKey: true,
     autoIncrement: true
   },
   userId: {
-    type: DataTypes16.STRING,
+    type: DataTypes17.STRING,
     allowNull: false
   },
   amount: {
-    type: DataTypes16.DECIMAL(10, 2),
+    type: DataTypes17.DECIMAL(10, 2),
     allowNull: false
   },
   status: {
-    type: DataTypes16.ENUM("PENDING", "SUCCESS", "REJECTED"),
+    type: DataTypes17.ENUM("PENDING", "SUCCESS", "REJECTED"),
     defaultValue: "PENDING"
   },
   transactionId: {
-    type: DataTypes16.STRING,
+    type: DataTypes17.STRING,
     // Admin jab payment karega tab fill karega
     allowNull: true
   },
   remarks: {
-    type: DataTypes16.STRING,
+    type: DataTypes17.STRING,
     allowNull: true
   }
 }, {
@@ -3284,7 +3470,7 @@ var bookings_default = bookings;
 
 // src/Router/Booking/employees.js
 import { Router as Router44 } from "express";
-import { Op as Op4 } from "sequelize";
+import { Op as Op5 } from "sequelize";
 var employees = Router44();
 employees.use(authenticateToken, allowRoles("admin"));
 employees.get("/", handle(async (_req, res) => {
@@ -3308,7 +3494,7 @@ employees.patch("/:userId", handle(async (req, res) => {
     if (user2.role === "admin") throw new BookingError(409, "An admin account cannot be changed here");
     if (role === "user") {
       const open = await Booking.count({
-        where: { employeeUserId: user2.userId, status: { [Op4.in]: ["confirmed", "on_the_way", "in_progress"] } },
+        where: { employeeUserId: user2.userId, status: { [Op5.in]: ["confirmed", "on_the_way", "in_progress"] } },
         transaction
       });
       if (open) throw new BookingError(409, `Assign their ${open} open job(s) to someone else first`);
@@ -3330,12 +3516,12 @@ switchUser.post("/:userId", authenticateToken, allowRoles("admin"), async (req, 
     if (user2.role === "admin") {
       return res.status(409).json({ success: false, message: "You cannot switch to another admin" });
     }
-    const token = jwt7.sign(
+    const token2 = jwt7.sign(
       { id: user2.id, userId: user2.userId, viewedBy: req.user.id },
       process.env.JWT_SECRET,
       { expiresIn: "1h" }
     );
-    res.json({ success: true, token, userId: user2.userId });
+    res.json({ success: true, token: token2, userId: user2.userId });
   } catch (err) {
     console.error("Switch user error:", err);
     res.status(500).json({ success: false, message: "Could not switch user" });
@@ -3344,9 +3530,52 @@ switchUser.post("/:userId", authenticateToken, allowRoles("admin"), async (req, 
 var switchUser_default = switchUser;
 
 // src/Router/Notification/notifications.js
+import { Router as Router47 } from "express";
+
+// src/Router/Notification/pushRoutes.js
 import { Router as Router46 } from "express";
-var notifications = Router46();
+var push = Router46();
+push.post("/subscribe", handle(async (req, res) => {
+  if (!pushReady()) throw new BookingError(409, "Browser alerts are not set up on the server yet");
+  const subscription = readSubscription(req.body);
+  if (!subscription) throw new BookingError(400, "This browser's subscription is not valid");
+  await AdminPushSubscription.upsert({ ...subscription, user_id: req.user.id }, { conflictFields: ["endpoint"] });
+  res.json({ success: true });
+}));
+push.post("/unsubscribe", handle(async (req, res) => {
+  const endpoint = String(req.body?.endpoint ?? "");
+  await AdminPushSubscription.destroy({ where: { endpoint, user_id: req.user.id } });
+  res.json({ success: true });
+}));
+push.post("/test", handle(async (req, res) => {
+  if (!pushReady()) throw new BookingError(409, "Browser alerts are not set up on the server yet");
+  const endpoint = String(req.body?.endpoint ?? "");
+  const mine = await AdminPushSubscription.findOne({ where: { endpoint, user_id: req.user.id } });
+  if (!mine) throw new BookingError(404, "Turn on alerts in this browser first");
+  try {
+    await sendPush(mine.id, {
+      title: "[TEST] New booking",
+      booking: "#TEST",
+      customer: "Test Customer",
+      services: "Full Home Deep Cleaning (2 BHK)",
+      amount: "Rs 0",
+      visit: "Not scheduled yet"
+    });
+  } catch (err) {
+    if (err instanceof PushGone) throw new BookingError(410, "This browser's subscription has ended. Turn alerts off and on again.");
+    throw new BookingError(502, err.message);
+  }
+  res.json({ success: true });
+}));
+var pushRoutes_default = push;
+
+// src/Router/Notification/notifications.js
+var notifications = Router47();
+notifications.get("/vapid-public-key", (_req, res) => {
+  res.json({ success: true, publicKey: pushReady() ? vapidPublicKey() : null });
+});
 notifications.use(authenticateToken, allowRoles("admin"));
+notifications.use(pushRoutes_default);
 notifications.get("/", handle(async (_req, res) => {
   const [list, unread] = await Promise.all([
     Notification.findAll({
@@ -3365,8 +3594,10 @@ notifications.get("/", handle(async (_req, res) => {
       error: n.messages.find((m) => m.error)?.error ?? null
     })),
     unread,
+    // "phones" and "whatsappReady" are for the site version from before Telegram.
     phones: notifyPhones(),
-    whatsappReady: whatsappReady()
+    whatsappReady: whatsappReady(),
+    channels: channelStatus()
   });
 }));
 notifications.post("/read", handle(async (_req, res) => {
@@ -3374,12 +3605,13 @@ notifications.post("/read", handle(async (_req, res) => {
   res.json({ success: true });
 }));
 notifications.post("/:id/send", handle(async (req, res) => {
-  if (!whatsappReady()) throw new BookingError(409, "WhatsApp is not set up on the server yet");
+  if (!anyChannelReady()) throw new BookingError(409, "No message channel is set up on the server yet");
   const messages = /^\d{1,9}$/.test(req.params.id) ? await resend(Number(req.params.id)) : null;
   if (!messages) throw new BookingError(409, "This message was already sent");
+  if (!messages.length) throw new BookingError(409, "No one is set up to get this message yet");
   const unsent = messages.filter((m) => m.status !== "sent");
   if (unsent.length) {
-    throw new BookingError(502, `Not sent to ${unsent.map((m) => `+${m.phone}`).join(", ")}: ${unsent[0].error ?? "still sending"}`);
+    throw new BookingError(502, `Not sent to ${unsent.map((m) => recipientLabel(m.phone)).join(", ")}: ${unsent[0].error ?? (recipientReady(unsent[0].phone) ? "still sending" : "not set up")}`);
   }
   res.json({ success: true });
 }));
@@ -3542,7 +3774,7 @@ app.use("/invoice", getOrderForInvoice_default);
 app.use("/bookings", bookings_default);
 app.use("/employees", employees_default);
 app.use("/switch-user", switchUser_default);
-app.use("/notifications", notifications_default);
+app.use(["/notifications", "/api/notifications"], notifications_default);
 app.use("/checkout", createPayment_default);
 app.use("/payment/verify", verifyPayment_default);
 app.use("/get-payment", getPayment_default);

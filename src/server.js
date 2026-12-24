@@ -256,7 +256,7 @@ app.use("/invoice", getOrderForInvoice);
 app.use("/bookings", bookings);
 app.use("/employees", employees);
 app.use("/switch-user", switchUser);
-app.use("/notifications", notifications);
+app.use(["/notifications", "/api/notifications"], notifications);
 
 app.use("/checkout", createPayment);
 app.use("/payment/verify", verifyPayment);
