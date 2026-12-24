@@ -1751,6 +1751,19 @@ async function issueInvoices() {
     console.error("Invoice number error:", err.message);
   }
 }
+async function addInvoiceNumbers(payments) {
+  const orders = await order_default.findAll({
+    where: { payment_id: payments.map((p) => p.id) },
+    attributes: ["orderId", "payment_id"],
+    include: [{ model: Invoice, as: "invoice", attributes: ["invoice_no"] }]
+  });
+  const byPayment = new Map(orders.map((o) => [o.payment_id, o]));
+  for (const payment of payments) {
+    const order = byPayment.get(payment.id);
+    payment.booking_id = order?.orderId ?? null;
+    payment.invoice_no = order?.invoice?.invoice_no ?? null;
+  }
+}
 
 // src/Router/Order/createOrder.js
 var createOrder = Router19();
@@ -1817,7 +1830,8 @@ getOrder.get("/", authenticateToken, allowRoles("admin"), async (req, res) => {
       include: [
         { model: User_modal_default, as: "user", attributes: ["name", "email", "userId"] },
         { model: Payment_modal_default, as: "payment" },
-        { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } }
+        { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } },
+        { model: Invoice, as: "invoice", attributes: ["invoice_no"] }
       ],
       order: [["created_at", "DESC"]]
     });
@@ -1868,6 +1882,7 @@ getUserPayment.get("/", authenticateToken, async (req, res) => {
       })
     );
     await applyPaidRates(paymentsWithCourses.map((p) => [p.id, p.courses]));
+    await addInvoiceNumbers(paymentsWithCourses);
     res.status(200).json({ success: true, payment: paymentsWithCourses });
   } catch (error) {
     console.error("\u274C Payment fetch error:", error);
@@ -1899,6 +1914,7 @@ getPayment.get("/", authenticateToken, allowRoles("admin"), async (req, res) => 
       })
     );
     await applyPaidRates(paymentsWithCourses.map((p) => [p.id, p.courses]));
+    await addInvoiceNumbers(paymentsWithCourses);
     res.status(200).json({ success: true, payment: paymentsWithCourses });
   } catch (error) {
     console.error("\u274C Payment fetch error:", error);
@@ -2142,7 +2158,8 @@ async function notifyBooking(event, orderId, by) {
       include: [
         { model: User_modal_default, as: "user", attributes: ["name", "phone"] },
         { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } },
-        { model: Booking, as: "booking" }
+        { model: Booking, as: "booking" },
+        { model: Invoice, as: "invoice" }
       ]
     });
     if (!found) return;
@@ -2154,7 +2171,8 @@ async function notifyBooking(event, orderId, by) {
       customer: [order.user?.name, phone].filter(Boolean).join(", "),
       services: order.ordered_courses.map((s) => s.rate_label ? `${s.course_name} (${s.rate_label})` : s.course_name).join(", "),
       amount: `Rs ${Number(order.totalAmount).toLocaleString("en-IN")}`,
-      visit: visitText(order.booking)
+      visit: visitText(order.booking),
+      invoice_no: order.invoice?.invoice_no ?? null
     };
     const to = (await recipients()).map((phone2) => ({ phone: phone2, status: recipientReady(phone2) ? "pending" : "off" }));
     const created = await sequelize_default.transaction(async (transaction) => {
@@ -2426,7 +2444,8 @@ getUserOrder.get("/", authenticateToken, async (req, res) => {
       include: [
         { model: Payment_modal_default, as: "payment" },
         { model: User_modal_default, as: "user", attributes: ["name", "email", "userId"] },
-        { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } }
+        { model: courses_modal_default, as: "ordered_courses", through: { attributes: [] } },
+        { model: Invoice, as: "invoice", attributes: ["invoice_no"] }
       ],
       order: [["created_at", "DESC"]]
     });
@@ -2888,7 +2907,8 @@ verifyPayment.post("/", authenticateToken, async (req, res) => {
     res.json({
       success: true,
       message: "Order placed successfully",
-      order_id: order.orderId
+      order_id: order.orderId,
+      invoice_no: (await Invoice.findByPk(order.orderId))?.invoice_no ?? null
     });
   } catch (error) {
     const errMsg = error.response?.data?.message || error.message;

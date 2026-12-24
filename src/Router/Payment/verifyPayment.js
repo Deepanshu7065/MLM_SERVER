@@ -2,6 +2,7 @@ import { Router } from "express";
 import Payment from "../../Modal/Payment.modal.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 import { completePayment, paymentIdFromOrder } from "../../service/completePayment.js";
+import { Invoice } from "../../Modal/Invoice.modal.js";
 import { Cashfree } from "../../../config/cashfree.js";
 
 const verifyPayment = Router();
@@ -40,6 +41,7 @@ verifyPayment.post("/", authenticateToken, async (req, res) => {
       success: true,
       message: "Order placed successfully",
       order_id: order.orderId,
+      invoice_no: (await Invoice.findByPk(order.orderId))?.invoice_no ?? null,
     });
 
   } catch (error) {

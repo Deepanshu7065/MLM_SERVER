@@ -1,6 +1,6 @@
 import { Op } from "sequelize";
 import sequelize from "../DB/sequelize.js";
-import { Booking, Courses, Notification, NotificationMessage, Order, User } from "../Modal/index.js";
+import { Booking, Courses, Invoice, Notification, NotificationMessage, Order, User } from "../Modal/index.js";
 import { ordersWithPaidRates } from "./rateService.js";
 import { PushGone } from "./webPush.js";
 import { recipientReady, recipients, sendTo, sendableWhere, warnIfNotReady } from "./notificationChannels.js";
@@ -37,6 +37,7 @@ export async function notifyBooking(event, orderId, by) {
                 { model: User, as: "user", attributes: ["name", "phone"] },
                 { model: Courses, as: "ordered_courses", through: { attributes: [] } },
                 { model: Booking, as: "booking" },
+                { model: Invoice, as: "invoice" },
             ],
         });
         if (!found) return;
@@ -51,6 +52,7 @@ export async function notifyBooking(event, orderId, by) {
                 .map((s) => (s.rate_label ? `${s.course_name} (${s.rate_label})` : s.course_name)).join(", "),
             amount: `Rs ${Number(order.totalAmount).toLocaleString("en-IN")}`,
             visit: visitText(order.booking),
+            invoice_no: order.invoice?.invoice_no ?? null,
         };
         const to = (await recipients()).map((phone) => ({ phone, status: recipientReady(phone) ? "pending" : "off" }));
         const created = await sequelize.transaction(async (transaction) => {

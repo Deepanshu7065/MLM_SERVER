@@ -1,6 +1,6 @@
 import { QueryTypes } from "sequelize";
 import sequelize from "../DB/sequelize.js";
-import { Invoice } from "../Modal/index.js";
+import { Invoice, Order } from "../Modal/index.js";
 
 const LOCK = 20260401; // any fixed number, only used here
 
@@ -38,5 +38,20 @@ export async function issueInvoices() {
         });
     } catch (err) {
         console.error("Invoice number error:", err.message);
+    }
+}
+
+/** Adds the booking number and bill number to payments given as plain objects. */
+export async function addInvoiceNumbers(payments) {
+    const orders = await Order.findAll({
+        where: { payment_id: payments.map((p) => p.id) },
+        attributes: ["orderId", "payment_id"],
+        include: [{ model: Invoice, as: "invoice", attributes: ["invoice_no"] }],
+    });
+    const byPayment = new Map(orders.map((o) => [o.payment_id, o]));
+    for (const payment of payments) {
+        const order = byPayment.get(payment.id);
+        payment.booking_id = order?.orderId ?? null;
+        payment.invoice_no = order?.invoice?.invoice_no ?? null;
     }
 }

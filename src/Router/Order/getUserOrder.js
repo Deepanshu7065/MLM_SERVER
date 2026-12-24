@@ -3,6 +3,7 @@ import Order from "../../Modal/order.js";
 import Payment from "../../Modal/Payment.modal.js";
 import User from "../../Modal/User.modal.js";
 import Courses from "../../Modal/courses.modal.js";
+import { Invoice } from "../../Modal/Invoice.modal.js";
 import { ordersWithPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
@@ -17,6 +18,7 @@ getUserOrder.get("/", authenticateToken, async (req, res) => {
         { model: Payment, as: "payment" },
         { model: User, as: "user", attributes: ["name", "email", "userId"] },
         { model: Courses, as: "ordered_courses", through: { attributes: [] } },
+        { model: Invoice, as: "invoice", attributes: ["invoice_no"] },
       ],
       order: [["created_at", "DESC"]],
     });

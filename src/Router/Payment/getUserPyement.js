@@ -1,6 +1,7 @@
 import { Router } from "express";
 import Payment from "../../Modal/Payment.modal.js";
 import Courses from "../../Modal/courses.modal.js";
+import { addInvoiceNumbers } from "../../service/invoiceService.js";
 import { applyPaidRates } from "../../service/rateService.js";
 import { authenticateToken } from "../../../middleware/authentication.js";
 
@@ -29,6 +30,7 @@ getUserPayment.get("/", authenticateToken, async (req, res) => {
     );
 
     await applyPaidRates(paymentsWithCourses.map((p) => [p.id, p.courses]));
+    await addInvoiceNumbers(paymentsWithCourses);
 
     res.status(200).json({ success: true, payment: paymentsWithCourses });
   } catch (error) {
