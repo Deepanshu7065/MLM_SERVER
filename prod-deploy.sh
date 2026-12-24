@@ -60,6 +60,7 @@ fi
 
 [ -f "$PROJECT_DIR/$ENTRY_FILE" ] || {
     echo "ERROR: $ENTRY_FILE not found."
+
     exit 1
 }
 

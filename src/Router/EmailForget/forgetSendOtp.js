@@ -13,6 +13,7 @@
 // function generateOtp() {
 //     const num = crypto.randomInt(0, 10000);
 //     return String(num).padStart(4, "0");
+
 // }
 
 
